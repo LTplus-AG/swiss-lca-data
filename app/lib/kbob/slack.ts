@@ -111,6 +111,11 @@ export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http
 
 export type SlackReply = { replace_original: boolean; text: string };
 
+// A click that finds the decision lock held waits this long for it. Most of the deciding
+// routes' 60 s maxDuration; a decision normally holds the lock for a few seconds.
+const BUSY_RETRY_MS = 1_000;
+const BUSY_RETRIES = 30;
+
 /** What an Approve or Reject click does, as the reply to post back. Only pending records are decided. */
 export async function decideFromSlack(
   pipeline: KbobPipeline,
@@ -120,13 +125,13 @@ export async function decideFromSlack(
   wait = (ms: number) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<SlackReply> {
   try {
-    // A double click lands while the first holds the lock: wait for it, then the record is decided.
+    // A double click usually lands while the first holds the lock: wait for it to finish.
     for (let attempt = 1; ; attempt++) {
       try {
         return await decide(pipeline, ref, approve, who);
       } catch (error) {
-        if (!(error instanceof BusyError) || attempt === 10) throw error;
-        await wait(1_000);
+        if (!(error instanceof BusyError) || attempt === BUSY_RETRIES) throw error;
+        await wait(BUSY_RETRY_MS);
       }
     }
   } catch (error) {

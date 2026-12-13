@@ -311,6 +311,19 @@ describe("KBOB update path", () => {
     expect(await decideFromSlack(ctx.pipeline, record.id, false, "bob")).toMatchObject({ replace_original: false });
   });
 
+  it("decides two simultaneous Slack clicks once", async () => {
+    const { record } = await ctx.pipeline.check();
+    const fast = () => new Promise<void>((r) => setTimeout(r, 5));
+    const replies = await Promise.all(
+      ["ana", "bob"].map((who) => decideFromSlack(ctx.pipeline, record.id, false, who, fast)),
+    );
+    expect(ctx.events.filter((e) => e.kind === "rejected")).toHaveLength(1);
+    expect(replies.map((r) => r.text.replace(/ by (ana|bob)/, " by X")).sort()).toEqual([
+      "KBOB 9.0 is already rejected.",
+      "KBOB 9.0 rejected by X.",
+    ]);
+  });
+
   it("answers a click that lands while another decision holds the lock, once that one is done", async () => {
     const { record } = await ctx.pipeline.check();
     const store = fileStore(ctx.dir);

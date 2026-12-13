@@ -26,7 +26,7 @@ export type VersionRecord = {
  * keys, so concurrent writers (cron, Slack, admin) never overwrite each other.
  */
 export interface KbobStore {
-  /** All records and the current record id. One atomic read in KV; fileStore reads files one by one. */
+  /** All records and the current record id. One atomic read in KV; fileStore reads the files separately. */
   snapshot(): Promise<{ records: VersionRecord[]; currentId: string | null }>;
   /** Store a new record. False, and nothing written, when the id already exists. */
   addRecord(record: VersionRecord): Promise<boolean>;
