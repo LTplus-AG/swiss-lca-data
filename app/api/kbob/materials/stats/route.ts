@@ -1,15 +1,5 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { MATERIALS_KEY } from "../../lib/storage";
-
-interface KBOBMaterial {
-  [key: string]: any; // Allow any string key for dynamic metric access
-  uuid: string;
-  nameDE: string;
-  nameFR: string;
-  density?: string | null;
-  unit?: string;
-}
+import { loadMaterials } from "@/api/kbob/lib/materials";
 
 export async function GET(request: Request) {
   try {
@@ -27,8 +17,9 @@ export async function GET(request: Request) {
       );
     }
 
-    // Get materials from KV store
-    const materials = await kv.get<KBOBMaterial[]>(MATERIALS_KEY);
+    const materials: Record<string, unknown>[] | undefined = (
+      await loadMaterials()
+    )?.materials;
 
     if (!materials || !materials.length) {
       return NextResponse.json(

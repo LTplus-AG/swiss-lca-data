@@ -1,0 +1,87 @@
+import { createHmac, timingSafeEqual } from "crypto";
+import type { KbobEvent } from "./pipeline";
+
+export const APPROVE_ACTION = "approve_kbob_ingestion";
+export const REJECT_ACTION = "reject_kbob_ingestion";
+
+/** Posts pipeline events to a Slack incoming webhook. Never throws: a Slack outage must not fail an ingest. */
+export function slackNotifier(webhookUrl: string | undefined, http: typeof fetch = fetch) {
+  return async (event: KbobEvent) => {
+    if (!webhookUrl) {
+      console.warn(`[kbob] SLACK_WEBHOOK_URL not set, event not sent: ${event.kind}`);
+      return;
+    }
+    try {
+      const res = await http(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formatEvent(event)),
+      });
+      if (!res.ok) console.error(`[kbob] Slack webhook returned ${res.status}`);
+    } catch (error) {
+      console.error("[kbob] Slack webhook failed", error);
+    }
+  };
+}
+
+export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[] } {
+  switch (event.kind) {
+    case "pending": {
+      const { record, warnings, previous } = event;
+      const text = `New KBOB version ${record.version} is stored and waits for approval (current: ${previous ?? "none"}).`;
+      const warningText = warnings.length
+        ? `\n*${warnings.length} warnings:*\n${warnings.slice(0, 8).map((w) => `• ${w}`).join("\n")}${warnings.length > 8 ? "\n• …" : ""}`
+        : "";
+      return {
+        text,
+        blocks: [
+          { type: "header", text: { type: "plain_text", text: `KBOB ${record.version} waits for approval` } },
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text:
+                `${record.materialsCount} materials, published ${record.publishedAt ?? "unknown"}, current is ${previous ?? "none"}.\n` +
+                `<${record.sourceUrl}|KBOB file> · <${record.datasetUrl}|parsed dataset>${warningText}`,
+            },
+          },
+          {
+            type: "actions",
+            elements: [
+              { type: "button", style: "primary", text: { type: "plain_text", text: "Approve" }, value: record.version, action_id: APPROVE_ACTION },
+              { type: "button", style: "danger", text: { type: "plain_text", text: "Reject" }, value: record.version, action_id: REJECT_ACTION },
+            ],
+          },
+        ],
+      };
+    }
+    case "approved":
+      return {
+        text: event.current
+          ? `KBOB ${event.record.version} is now current (was ${event.previous ?? "none"}).`
+          : `KBOB ${event.record.version} is published as a historical version. Current stays ${event.previous ?? "none"}.`,
+      };
+    case "rejected":
+      return { text: `KBOB ${event.record.version} was rejected and will not be proposed again.` };
+    case "failed":
+      return { text: `KBOB ${event.step} failed: ${event.error}` };
+  }
+}
+
+/** https://api.slack.com/authentication/verifying-requests-from-slack */
+export function verifySlackRequest(opts: {
+  signingSecret: string;
+  body: string;
+  timestamp: string | null;
+  signature: string | null;
+  nowSeconds?: number;
+}): boolean {
+  const { signingSecret, body, timestamp, signature } = opts;
+  if (!timestamp || !signature) return false;
+  const now = opts.nowSeconds ?? Math.floor(Date.now() / 1000);
+  if (!/^\d+$/.test(timestamp) || Math.abs(now - Number(timestamp)) > 300) return false;
+  const expected = `v0=${createHmac("sha256", signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  return a.length === b.length && timingSafeEqual(a, b);
+}

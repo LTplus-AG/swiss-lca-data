@@ -1,44 +1,25 @@
 import { NextResponse } from "next/server";
-import { LAST_INGESTION_KEY } from "../lib/storage";
-import { put } from "@vercel/blob";
-import axios from "axios";
-import * as XLSX from "xlsx";
-import {
-  getMonitoringLink,
-  processExcelData,
-  saveMaterialsToDB,
-} from "@/lib/kbob-service";
+import { kbob, UnknownVersionError } from "@/lib/kbob";
+import { isAdmin } from "@/api/kbob/lib/auth";
 
-export async function POST() {
-  try {
-    const monitoringLink = await getMonitoringLink();
+export const maxDuration = 60;
 
-    const response = await axios.get(monitoringLink, {
-      responseType: "arraybuffer",
-    });
-
-    const workbook = XLSX.read(response.data, { type: "buffer" });
-    const materials = processExcelData(workbook);
-
-    // Save materials to both KV and Blob storage
-    await saveMaterialsToDB(materials);
-
-    // Update last ingestion timestamp
-    await put(LAST_INGESTION_KEY, new Date().toISOString(), {
-      access: "public",
-      contentType: "text/plain",
-    });
-
-    return NextResponse.json({
-      success: true,
-      materialsCount: materials.length,
-      timestamp: new Date().toISOString(),
-    });
-  } catch (error) {
-    console.error("Ingestion failed:", error);
+/** POST { version: "8.02" } stores that KBOB release as pending. Approve it separately. */
+export async function POST(request: Request) {
+  if (!isAdmin(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { version } = (await request.json().catch(() => ({}))) as { version?: string };
+  if (typeof version !== "string") {
+    const publications = await kbob().listPublications();
     return NextResponse.json(
-      { error: "Failed to ingest KBOB data" },
-      { status: 500 }
+      { error: "Body must be { version: string }", available: publications.map((p) => p.version) },
+      { status: 400 },
     );
+  }
+  try {
+    const { record, warnings } = await kbob().ingestVersion(version);
+    return NextResponse.json({ success: true, record, warnings });
+  } catch (error) {
+    const status = error instanceof UnknownVersionError ? 404 : 500;
+    return NextResponse.json({ success: false, error: (error as Error).message }, { status });
   }
 }

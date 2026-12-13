@@ -20,30 +20,28 @@ A web application providing access to environmental impact data for construction
 
 ## Environment Variables
 
-Create a `.env.local` file with the following variables:
+Create a `.env.local` file:
 
 ```bash
-# API Configuration
-API_SECRET_KEY=your_api_secret_key
-NEXT_PUBLIC_API_URL=http://localhost:3000
+# Vercel KV + Blob (KBOB version state and datasets)
+KV_REST_API_URL=...
+KV_REST_API_TOKEN=...
+BLOB_READ_WRITE_TOKEN=...
 
-# Vercel KV Storage
-KV_REST_API_URL=your_kv_url
-KV_REST_API_TOKEN=your_kv_token
+# Clerk
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=...
+CLERK_SECRET_KEY=...
 
-# Clerk Authentication
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
-CLERK_SECRET_KEY=your_clerk_secret_key
+# API keys for /api/kbob/* (comma-separated). Admin routes accept the same keys.
+API_KEYS=key1,key2
 
-# Admin Access
-NEXT_PUBLIC_ADMIN_USER_ID=your_admin_user_id
-NEXT_PUBLIC_ADMIN_PASSWORD=your_admin_password
+# KBOB update path
+CRON_SECRET=...            # Vercel sends it to /api/cron/kbob; without it the cron is refused
+SLACK_WEBHOOK_URL=...      # where "new version waits for approval" is posted
+SLACK_SIGNING_SECRET=...   # verifies the Approve/Reject button clicks
 
-# Slack Integration
-SLACK_WEBHOOK_URL=your_slack_webhook_url
-
-# API Keys for protected endpoints
-API_KEYS=key1,key2,key3
+# Local development without Vercel storage
+KBOB_STORE_DIR=.kbob-store
 ```
 
 ## Getting Started
@@ -87,99 +85,30 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 
 ## KBOB Data Ingestion
 
-The application includes an automated system for keeping KBOB data up-to-date:
+All of it lives in `app/lib/kbob/` behind one interface (`kbob()` in `app/lib/kbob/index.ts`); the API routes only call it.
 
-### Automated Daily Checks
+1. **Check** (daily Vercel cron, `GET /api/cron/kbob`): reads the KBOB download page, takes the highest version, downloads the xlsx and hashes it.
+2. **Parse and validate**: the header block must match the known KBOB layout column by column, or the import fails. Fewer than 200 materials also fails. Smaller problems (no unit, duplicate UUID) become warnings stored with the dataset.
+3. **Store** as *pending*: the dataset is written once to Blob under `kbob/v1/<version>-<sha256>/`. Nothing is served yet.
+4. **Approve or reject** in Slack (buttons) or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
-- A daily cron job runs at 9:00 AM to check for new KBOB data versions
-- It monitors the KBOB website for new Excel files
-- When a new version is detected, a notification is sent to Slack
+If KBOB replaces a file without changing its version label, the check reports it to Slack and changes nothing.
 
-### Approval Workflow
+Admin routes (API key as `Authorization: Bearer <key>`):
 
-- New data versions require manual approval before ingestion
-- Slack notifications include a data preview and approval/rejection buttons
-- Administrators can review the data before it's added to the database
+| Route | Body | Effect |
+|---|---|---|
+| `POST /api/kbob/check-new-version` | | Run the daily check now |
+| `POST /api/kbob/ingest` | `{ "version": "8.02" }` | Store a listed KBOB release as pending |
+| `POST /api/kbob/approve-version` | `{ "action": "approve" \| "reject", "version": "9.0", "current": true }` | Publish (and by default make current) or reject |
 
-### Version Management
-
-- All ingested versions are tracked with metadata
-- The system maintains a history of all versions
-- API endpoints are available to view version history
-
-### Manual Triggers
-
-- Administrators can manually trigger version checks via API
-- Protected endpoints require API key authentication
-
-## Testing the Ingestion Flow
-
-You can test the KBOB data ingestion flow without modifying the database in several ways:
-
-### Using the Web Interface
-
-1. Visit `/kbob-test` in your browser to access the test interface
-2. In the Authentication section:
-   - In development mode: Authentication is optional
-   - In production mode: Enter your API key
-3. Follow the step-by-step process:
-   - Step 1: Click "Run Detection Test" to start the test flow
-   - Step 2: After detection completes, you can simulate approval
-   - Step 3: Alternatively, you can simulate rejection
-
-### Using the API Endpoints
-
-You can test the flow programmatically using these API endpoints:
-
-1. `GET /api/kbob/test-flow?step=detect` - Run the detection step
-2. `GET /api/kbob/test-flow?step=approve` - Simulate approval
-3. `GET /api/kbob/test-flow?step=reject` - Simulate rejection
-
-When calling these endpoints programmatically, include an Authorization header with your API key:
-
-```
-Authorization: Bearer your_api_key_here
-```
-
-In development mode, authentication is optional for testing purposes.
-
-### Using the CLI Script
-
-For command-line testing, use the provided script:
+The same commands run locally against a directory store:
 
 ```bash
-# Run the detection step
-node scripts/test-kbob-flow.js detect
-
-# Simulate approval
-node scripts/test-kbob-flow.js approve
-
-# Simulate rejection
-node scripts/test-kbob-flow.js reject
-
-# With API key (required in production)
-node scripts/test-kbob-flow.js detect --api-key=your_api_key_here
+KBOB_STORE_DIR=.kbob-store npm run kbob -- check
+KBOB_STORE_DIR=.kbob-store npm run kbob -- approve 9.0
+npm test
 ```
-
-This script provides a convenient way to test the full flow including Slack notifications without using the web interface.
-
-### Using Slack Interactions
-
-1. Run the detection step using any of the methods above
-2. You'll receive a test notification in Slack with approval/rejection buttons
-3. Click the buttons in Slack to simulate the approval/rejection process
-
-### What Happens During Testing
-
-The test flow:
-
-1. Runs the actual scraper to find the latest KBOB data
-2. Processes the Excel file to extract materials
-3. Sends real notifications to Slack with test indicators
-4. Simulates the approval/rejection process
-5. Does NOT modify the actual database or ingest any data
-
-All test data is stored separately from production data using a different key in the KV store, and all Slack messages are clearly marked as tests.
 
 ## License
 
@@ -193,12 +122,7 @@ Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 ## Slack Integration
 
-The application uses Slack for notifications and interactive approval workflows. To set up Slack integration:
-
-1. Create a Slack app in your workspace at [api.slack.com/apps](https://api.slack.com/apps)
-2. Enable Incoming Webhooks and create a webhook URL
-3. Add the webhook URL to your `.env.local` file as `SLACK_WEBHOOK_URL`
-4. Enable Interactivity for your Slack app (required for approval buttons)
-5. Set the Interactivity Request URL to `https://your-domain.com/api/slack/interactive`
-
-For detailed setup instructions, see [docs/slack-setup.md](docs/slack-setup.md).
+1. Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps).
+2. Enable Incoming Webhooks; set the webhook URL as `SLACK_WEBHOOK_URL`.
+3. Enable Interactivity with the request URL `https://www.lcadata.ch/api/slack/interactive`.
+4. Set the app's signing secret as `SLACK_SIGNING_SECRET`. Unsigned requests are refused.

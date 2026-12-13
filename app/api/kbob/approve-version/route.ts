@@ -1,165 +1,25 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { put } from "@vercel/blob";
-import * as XLSX from "xlsx";
-import axios from "axios";
-import { processExcelData, saveMaterialsToDB } from "@/lib/kbob-service";
-import {
-  MATERIALS_KEY,
-  LAST_INGESTION_KEY,
-  KBOB_VERSIONS_KEY,
-  KBOB_CURRENT_VERSION_KEY,
-  KBOB_PENDING_VERSION_KEY
-} from "@/api/kbob/lib/storage";
+import { kbob, UnknownVersionError } from "@/lib/kbob";
+import { isAdmin } from "@/api/kbob/lib/auth";
 
-// Slack notification helper
-async function sendSlackNotification(message: string) {
-  if (!process.env.SLACK_WEBHOOK_URL) {
-    console.warn("No Slack webhook URL configured");
-    return;
-  }
-
-  try {
-    await axios.post(process.env.SLACK_WEBHOOK_URL, { text: message });
-  } catch (error) {
-    console.error("Failed to send Slack notification:", error);
-  }
-}
-
-// Function to ingest the approved version
-async function ingestApprovedVersion(pendingVersion: any) {
-  try {
-    console.log(`Ingesting approved version: ${pendingVersion.version}`);
-
-    // Read the Excel file
-    const workbook = XLSX.readFile(pendingVersion.filePath);
-    const materials = processExcelData(workbook);
-
-    if (!materials || materials.length === 0) {
-      throw new Error("No materials found in the Excel file");
-    }
-
-    // Save materials to database
-    await saveMaterialsToDB(materials, pendingVersion.version);
-
-    // Update version information
-    const timestamp = new Date().toISOString();
-
-    // Create version record
-    const versionRecord = {
-      version: pendingVersion.version,
-      publishDate: pendingVersion.publishDate,
-      url: pendingVersion.url,
-      filename: pendingVersion.filename,
-      ingestedAt: timestamp,
-      materialsCount: materials.length,
-    };
-
-    // Get existing versions
-    const existingVersions = (await kv.get<any[]>(KBOB_VERSIONS_KEY)) || [];
-
-    // Add new version to the list
-    existingVersions.push(versionRecord);
-
-    // Update KV store with version information
-    await Promise.all([
-      kv.set(KBOB_CURRENT_VERSION_KEY, pendingVersion.version),
-      kv.set(KBOB_VERSIONS_KEY, existingVersions),
-      kv.del(KBOB_PENDING_VERSION_KEY),
-
-      // Update last ingestion timestamp
-      kv.set(LAST_INGESTION_KEY, timestamp),
-      put(LAST_INGESTION_KEY, timestamp, {
-        access: "public",
-        contentType: "text/plain",
-      }),
-    ]);
-
-    return {
-      success: true,
-      message: `Successfully ingested version ${pendingVersion.version}`,
-      version: versionRecord,
-    };
-  } catch (error) {
-    console.error("Error ingesting approved version:", error);
-    throw error;
-  }
-}
-
+/**
+ * POST { action: "approve" | "reject", version, current?: boolean }
+ * Same effect as the Slack buttons. Approving an older stored version is a rollback;
+ * `current: false` publishes it without making it current.
+ */
 export async function POST(request: Request) {
+  if (!isAdmin(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const body = await request.json().catch(() => ({}));
+  const { action, version, current } = body as { action?: string; version?: string; current?: boolean };
+  if ((action !== "approve" && action !== "reject") || typeof version !== "string") {
+    return NextResponse.json({ error: 'Body must be { action: "approve" | "reject", version: string }' }, { status: 400 });
+  }
   try {
-    // Parse request body
-    const body = await request.json();
-    const { action, version } = body;
-
-    if (!action || (action !== "approve" && action !== "reject")) {
-      return NextResponse.json(
-        { error: "Invalid action. Must be 'approve' or 'reject'" },
-        { status: 400 }
-      );
-    }
-
-    // Get pending version
-    const pendingVersion = await kv.get<any>(KBOB_PENDING_VERSION_KEY);
-
-    if (!pendingVersion) {
-      return NextResponse.json(
-        { error: "No pending version found" },
-        { status: 404 }
-      );
-    }
-
-    // Verify version matches if provided
-    if (version && pendingVersion.version !== version) {
-      return NextResponse.json({ error: "Version mismatch" }, { status: 400 });
-    }
-
-    if (action === "approve") {
-      // Process the approval
-      const result = await ingestApprovedVersion(pendingVersion);
-
-      // Send notification
-      await sendSlackNotification(
-        `✅ KBOB data version ${pendingVersion.version
-        } has been approved and ingested successfully!\n• ${pendingVersion.materialsCount
-        } materials processed\n• Timestamp: ${new Date().toISOString()}`
-      );
-
-      return NextResponse.json({
-        success: true,
-        message: "Version approved and ingested",
-        result,
-      });
-    } else {
-      // Reject the version
-      await kv.del(KBOB_PENDING_VERSION_KEY);
-
-      // Send notification
-      await sendSlackNotification(
-        `❌ KBOB data version ${pendingVersion.version} has been rejected.`
-      );
-
-      return NextResponse.json({
-        success: true,
-        message: "Version rejected",
-        version: pendingVersion.version,
-      });
-    }
+    const record =
+      action === "approve" ? await kbob().approve(version, { current: current !== false }) : await kbob().reject(version);
+    return NextResponse.json({ success: true, record, state: await kbob().getState() });
   } catch (error) {
-    console.error("Error processing version approval/rejection:", error);
-
-    // Send error notification
-    await sendSlackNotification(
-      `❌ Error processing KBOB version approval/rejection: ${error instanceof Error ? error.message : "Unknown error"
-      }`
-    );
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
-      },
-      { status: 500 }
-    );
+    const status = error instanceof UnknownVersionError ? 404 : 409;
+    return NextResponse.json({ success: false, error: (error as Error).message }, { status });
   }
 }

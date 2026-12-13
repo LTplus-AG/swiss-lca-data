@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { MATERIALS_KEY } from "../../lib/storage";
+import { loadMaterials } from "@/api/kbob/lib/materials";
 
 interface MaterialField {
   label: string;
@@ -10,7 +9,7 @@ interface MaterialField {
 
 export async function GET() {
   try {
-    const materials = await kv.get<any[]>(MATERIALS_KEY);
+    const materials = (await loadMaterials())?.materials;
 
     if (!materials || !materials.length) {
       return NextResponse.json({

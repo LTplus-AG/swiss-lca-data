@@ -17,7 +17,6 @@ export function validateApiKey(req: Request) {
   const isValidKey = (key: string | null) => key && validApiKeys.includes(key);
   
   if (!isValidKey(apiKey) && !isValidKey(bearerToken)) {
-    console.log('Invalid API key, returning 403');
     return new NextResponse(
       JSON.stringify({ error: "Invalid API key" }),
       { 
@@ -29,6 +28,5 @@ export function validateApiKey(req: Request) {
     );
   }
 
-  console.log('Valid API key found, continuing...');
   return NextResponse.next();
 }

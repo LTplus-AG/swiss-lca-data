@@ -3,53 +3,22 @@ import type { NextRequest } from "next/server";
 import { validateApiKey } from "./app/middleware/apiKey";
 import { rateLimiter } from "./app/middleware/rateLimit";
 
-// Check if we're in development mode
-const isDevelopment = process.env.NODE_ENV === "development";
+// Routes that authenticate themselves: the Vercel cron (CRON_SECRET) and
+// Slack (request signature). The API-key check here used to answer 403 to
+// both, which is why the daily KBOB check never ran.
+const SELF_AUTHENTICATED = ["/api/cron/", "/api/slack/interactive"];
 
-// This function can be marked `async` if using `await` inside
-export async function middleware(request: NextRequest) {
-  console.log('Middleware running for path:', request.nextUrl.pathname);
+export function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
 
-  // Only apply to API routes
-  if (request.nextUrl.pathname.startsWith('/api/')) {
-    console.log('Processing API route');
-    
-    // Apply rate limiting
-    const rateLimitResponse = rateLimiter(request);
-    if (rateLimitResponse.status === 429) {
-      console.log('Rate limit exceeded');
-      return rateLimitResponse;
-    }
+  const limited = rateLimiter(request);
+  if (limited.status === 429) return limited;
 
-    // Skip API key validation for Slack interactive endpoint
-    if (request.nextUrl.pathname === '/api/slack/interactive') {
-      console.log('Skipping API key validation for Slack interactive endpoint');
-      return NextResponse.next();
-    }
+  if (SELF_AUTHENTICATED.some((prefix) => pathname.startsWith(prefix))) return NextResponse.next();
+  if (process.env.NODE_ENV === "development") return NextResponse.next();
 
-    // Skip API key validation in development mode
-    if (isDevelopment) {
-      console.log('Development mode detected - skipping API key validation');
-      return NextResponse.next();
-    }
-
-    // Validate API key
-    const apiKeyResponse = validateApiKey(request);
-    if (apiKeyResponse.status === 403) {
-      console.log('API key validation failed');
-      return apiKeyResponse;
-    }
-
-    console.log('API route processing completed');
-    return apiKeyResponse;
-  }
-
-  return NextResponse.next();
+  const keyCheck = validateApiKey(request);
+  return keyCheck.status === 403 ? keyCheck : NextResponse.next();
 }
 
-// Configure middleware matching
-export const config = {
-  matcher: [
-    '/api/:path*'
-  ]
-};
+export const config = { matcher: ["/api/:path*"] };

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { MATERIALS_KEY } from "../lib/storage";
+import { loadMaterials } from "@/api/kbob/lib/materials";
 
 interface Indicator {
   id: string;
@@ -147,8 +146,7 @@ const INDICATOR_METADATA: Record<string, Omit<Indicator, "id">> = {
 
 export async function GET() {
   try {
-    // Get materials from KV store
-    const materials = await kv.get<Record<string, any>[]>(MATERIALS_KEY);
+    const materials = (await loadMaterials())?.materials;
 
     if (!materials || !materials.length) {
       return NextResponse.json({
@@ -161,10 +159,8 @@ export async function GET() {
     // Get first material to analyze structure
     const sampleMaterial = materials[0];
 
-    // Get all numeric fields from the data
-    const numericFields = Object.entries(sampleMaterial)
-      .filter(([_, value]) => typeof value === "number" || value === null)
-      .map(([key]) => key);
+    // Only real indicators: density fields are numeric too but are not impacts.
+    const numericFields = Object.keys(INDICATOR_METADATA).filter((key) => key in sampleMaterial);
 
     // Get the material's unit for appending to indicator units
     const materialUnit = sampleMaterial.unit || "unit";

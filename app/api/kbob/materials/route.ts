@@ -1,14 +1,5 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import {
-  MATERIALS_KEY,
-  getMaterialVersionKey,
-  getBlobContent,
-  KBOB_VERSIONS_KEY,
-  KBOB_CURRENT_VERSION_KEY
-} from "../lib/storage";
-import dotenv from "dotenv";
-dotenv.config();
+import { loadMaterials } from "@/api/kbob/lib/materials";
 
 // Add helper function to attach CORS headers to a response
 function addCorsHeaders(
@@ -39,38 +30,6 @@ function addCorsHeaders(
 const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 100;
 
-interface KBOBMaterial {
-  uuid: string;
-  nameDE: string;
-  nameFR: string;
-  density: string;
-  densityMin: number | null;
-  densityMax: number | null;
-  unit: string;
-  ubp21Total: number | null;
-  ubp21Production: number | null;
-  ubp21Disposal: number | null;
-  gwpTotal: number | null;
-  gwpProduction: number | null;
-  gwpDisposal: number | null;
-  biogenicCarbon: number | null;
-  primaryEnergyTotal: number | null;
-  primaryEnergyProductionTotal: number | null;
-  primaryEnergyProductionEnergetic: number | null;
-  primaryEnergyProductionMaterial: number | null;
-  primaryEnergyDisposal: number | null;
-  primaryEnergyRenewableTotal: number | null;
-  primaryEnergyRenewableProductionTotal: number | null;
-  primaryEnergyRenewableProductionEnergetic: number | null;
-  primaryEnergyRenewableProductionMaterial: number | null;
-  primaryEnergyRenewableDisposal: number | null;
-  primaryEnergyNonRenewableTotal: number | null;
-  primaryEnergyNonRenewableProductionTotal: number | null;
-  primaryEnergyNonRenewableProductionEnergetic: number | null;
-  primaryEnergyNonRenewableProductionMaterial: number | null;
-  primaryEnergyNonRenewableDisposal: number | null;
-}
-
 export async function GET(request: Request) {
   // Handle preflight OPTIONS request
   if (request.method === "OPTIONS") {
@@ -93,63 +52,13 @@ export async function GET(request: Request) {
           MAX_PAGE_SIZE
         );
 
-    // Get materials based on version
-    let materials: KBOBMaterial[] | null = null;
-    let dataVersion = version || "current";
+    const loaded = await loadMaterials(version);
 
-    if (version && version !== "current") {
-      const blobContent = await getBlobContent(getMaterialVersionKey(version));
-      if (blobContent) {
-        try {
-          materials = JSON.parse(blobContent);
-        } catch (e) {
-          console.error("Error parsing versioned materials:", e);
-        }
-      }
-    } else {
-      // If current, try to get the explicit version number
-      const currentVersion = await kv.get<string>(KBOB_CURRENT_VERSION_KEY);
-      if (currentVersion) {
-        dataVersion = currentVersion;
-      }
-
-      materials = await kv.get<KBOBMaterial[]>(MATERIALS_KEY);
-
-      // Fallback: If KV is empty or null, try to get 'current' from versions list
-      if (!materials || (Array.isArray(materials) && materials.length === 0)) {
-        console.log("MATERIALS_KEY empty, checking versions list for fallback");
-        const versions = await kv.get<any[]>(KBOB_VERSIONS_KEY);
-
-        if (versions && versions.length > 0) {
-          // Sort by date desc to find latest
-          const sortedVersions = [...versions].sort((a, b) => {
-            const dateA = new Date(a.date || 0).getTime();
-            const dateB = new Date(b.date || 0).getTime();
-            return dateB - dateA;
-          });
-
-          const latest = sortedVersions[0];
-          if (latest) {
-            console.log(`Falling back to latest version: ${latest.version}`);
-            dataVersion = latest.version;
-            const blobContent = await getBlobContent(getMaterialVersionKey(latest.version));
-            if (blobContent) {
-              try {
-                materials = JSON.parse(blobContent);
-              } catch (e) {
-                console.error("Error parsing fallback version materials:", e);
-              }
-            }
-          }
-        }
-      }
-    }
-
-    if (!materials) {
+    if (!loaded) {
       return addCorsHeaders(
         NextResponse.json({
           success: true,
-          version: dataVersion,
+          version: version || "current",
           materials: [],
           count: 0,
           totalMaterials: 0,
@@ -160,6 +69,7 @@ export async function GET(request: Request) {
         request
       );
     }
+    const materials = loaded.materials;
 
     // Filter materials if search term is provided
     let filteredMaterials = materials;
@@ -184,7 +94,7 @@ export async function GET(request: Request) {
     return addCorsHeaders(
       NextResponse.json({
         success: true,
-        version: dataVersion,
+        version: loaded.version,
         materials: paginatedMaterials,
         count: paginatedMaterials.length,
         totalMaterials,

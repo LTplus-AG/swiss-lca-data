@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
-import { getMaterialsByGroup } from "@/lib/kbob-service";
+import { loadMaterials } from "@/api/kbob/lib/materials";
 
 export async function GET(
   request: Request,
-  { params }: { params: { group: string } }
+  { params }: { params: Promise<{ group: string }> }
 ) {
   try {
-    const materials = await getMaterialsByGroup(params.group);
+    const { searchParams } = new URL(request.url);
+    const loaded = await loadMaterials(searchParams.get("version"));
+    const group = safeDecode((await params).group).toLowerCase();
+    const materials = (loaded?.materials ?? []).filter(
+      (m) => (m.group ?? "").toLowerCase() === group
+    );
 
     return NextResponse.json({
       success: true,
@@ -23,5 +28,13 @@ export async function GET(
       },
       { status: 500 }
     );
+  }
+}
+
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
 }

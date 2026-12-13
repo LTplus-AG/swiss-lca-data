@@ -1,0 +1,59 @@
+import { createHmac } from "crypto";
+import { describe, expect, it } from "vitest";
+import { APPROVE_ACTION, formatEvent, slackNotifier, verifySlackRequest } from "@/lib/kbob/slack";
+import type { VersionRecord } from "@/lib/kbob";
+
+const record: VersionRecord = {
+  version: "9.0",
+  publishedAt: "2026-07-14",
+  sourceUrl: "https://kbob.example/v9.xlsx",
+  sha256: "a".repeat(64),
+  ingestedAt: "2026-12-13T09:00:00.000Z",
+  materialsCount: 352,
+  warnings: 10,
+  status: "pending",
+  datasetUrl: "https://blob.example/kbob/v1/9.0/dataset.json",
+};
+
+function sign(secret: string, timestamp: string, body: string) {
+  return `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
+}
+
+describe("verifySlackRequest", () => {
+  const body = "payload=%7B%7D";
+  const now = 1_800_000_000;
+  const ts = String(now);
+
+  it("accepts a correctly signed, fresh request", () => {
+    expect(verifySlackRequest({ signingSecret: "s", body, timestamp: ts, signature: sign("s", ts, body), nowSeconds: now })).toBe(true);
+  });
+
+  it.each([
+    ["wrong secret", { signature: sign("other", ts, body) }],
+    ["tampered body", { body: body + "x" }],
+    ["older than 5 minutes", { timestamp: String(now - 301), signature: sign("s", String(now - 301), body) }],
+    ["missing headers", { timestamp: null, signature: null }],
+  ])("rejects %s", (_, override) => {
+    const opts = { signingSecret: "s", body, timestamp: ts, signature: sign("s", ts, body), nowSeconds: now, ...override };
+    expect(verifySlackRequest(opts)).toBe(false);
+  });
+});
+
+describe("Slack messages", () => {
+  it("puts approve and reject buttons carrying the version on a pending event", () => {
+    const message = formatEvent({ kind: "pending", record, warnings: ["row 9: no unit."], previous: "7.0" });
+    const actions = (message.blocks as any[]).find((b) => b.type === "actions").elements;
+    expect(actions.map((a: any) => [a.action_id, a.value])).toEqual([
+      [APPROVE_ACTION, "9.0"],
+      ["reject_kbob_ingestion", "9.0"],
+    ]);
+    expect(JSON.stringify(message)).toContain("row 9: no unit.");
+  });
+
+  it("does not throw when Slack is down", async () => {
+    const notify = slackNotifier("https://hooks.example", (async () => {
+      throw new Error("network");
+    }) as typeof fetch);
+    await expect(notify({ kind: "failed", step: "check", error: "x" })).resolves.toBeUndefined();
+  });
+});
