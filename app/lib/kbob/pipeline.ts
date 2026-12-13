@@ -313,9 +313,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * older than current's, so a backfill never replaces current. When another
      * record shares the label, it must also be the file KBOB serves now:
      * `superseded` says KBOB no longer serves it, and it is published without becoming current.
-     * An admin approval that makes a record current (by default, or a rollback) also makes it its
-     * label's file: label reads keep answering with it after current moves on. A `current: false`
-     * approval is a backfill and leaves the label's file as it was.
+     * An approval that makes a record current (by default, a rollback, or Slack) also makes it its
+     * label's file: label reads keep answering with it after current moves on. An approval that
+     * does not is a backfill and leaves the label's file as it was.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
@@ -330,9 +330,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const served = askKbob && (await servedSha256(found.version)) === found.sha256;
         const superseded = askKbob && !served;
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
-        // A label's file is decided by KBOB (served) or by an admin making it current; any other
+        // A label's file is decided by KBOB when asked, otherwise by becoming current; any other
         // approval keeps what was decided before.
-        const labelsFile = served || (!unlessOlder && makeCurrent);
+        const labelsFile = askKbob ? served : makeCurrent;
         const record: VersionRecord = { ...found, status: "approved", superseded: superseded || (labelsFile ? undefined : found.superseded) };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.

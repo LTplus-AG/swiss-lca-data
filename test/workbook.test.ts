@@ -17,9 +17,13 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
     expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9.0-rc1")).toThrow(/declares no version/);
     expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9..0")).toThrow(/declares no version/);
     expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9.0, Entwurf")).toThrow(/declares no version/);
+    expect(declaring("Ökobilanzdaten im Baubereich (Version 9.0)")).toBe("9.0");
     expect(declaring("Ökobilanzdaten im Baubereich (Version 9.0).")).toBe("9.0");
+    for (const bad of ["Version 9..", "Version 9.0..", "Version 9.0))"]) {
+      expect(() => declaring(`KBOB/ecobau-Liste 2022, ${bad}`)).toThrow(/declares no version/);
+    }
     expect(() => declaring("Ökobilanzdaten im Baubereich (Version 9.0)-Entwurf")).toThrow(/declares no version/);
-  }, 15_000); // nine workbook writes and parses, about 1.2 s alone; parallel workers share the CPU
+  }, 15_000); // thirteen workbook writes and parses, about 1.2 s alone; parallel workers share the CPU
 
   it("reads every material row once", () => {
     expect(materials).toHaveLength(352);

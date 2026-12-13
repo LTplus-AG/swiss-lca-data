@@ -309,7 +309,20 @@ describe("KBOB update path", () => {
     expect(result.record.superseded).toBe(true);
     expect(result.superseded).toBe(true);
     const state = await now.getState();
-    expect(state.versions.find((v) => v.id === replacement.id)?.superseded).toBeUndefined();
+    const kept = state.versions.find((v) => v.id === replacement.id);
+    expect(kept?.status).toBe("approved");
+    expect(kept?.superseded).toBeUndefined();
+
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+  });
+
+  it("makes the file Slack makes current, with nothing current before, its label's file", async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+    await now.approve(original.id, { current: false });
+    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
