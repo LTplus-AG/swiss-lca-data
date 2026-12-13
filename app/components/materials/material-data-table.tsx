@@ -23,7 +23,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { clientConfig } from "@/lib/client-config";
 import { cn } from "@/lib/utils";
 import {
   ArrowDown,
@@ -122,11 +121,7 @@ export function MaterialsTableComponent() {
   useEffect(() => {
     const fetchVersions = async () => {
       try {
-        const res = await fetch("/api/kbob/versions", {
-          headers: {
-            Authorization: `Bearer ${clientConfig.API_KEY}`,
-          },
-        });
+        const res = await fetch("/api/kbob/versions");
         const data = await res.json();
         if (data.versions && Array.isArray(data.versions)) {
           setAvailableVersions(data.versions);
@@ -142,11 +137,7 @@ export function MaterialsTableComponent() {
   useEffect(() => {
     const fetchIndicators = async () => {
       try {
-        const response = await fetch("/api/kbob/indicators", {
-          headers: {
-            Authorization: `Bearer ${clientConfig.API_KEY}`,
-          },
-        });
+        const response = await fetch("/api/kbob/indicators");
         const data = await response.json();
         if (data.success && Array.isArray(data.indicators)) {
           setIndicators(data.indicators);
@@ -234,13 +225,7 @@ export function MaterialsTableComponent() {
       const versionParam = selectedVersion && selectedVersion !== "current" ? `&version=${selectedVersion}` : "";
 
       const response = await fetch(
-        `/api/kbob/materials?page=${currentPage}&pageSize=${pageSizeParam}${searchQuery}${versionParam}`,
-        {
-          headers: {
-            Authorization: `Bearer ${clientConfig.API_KEY}`,
-          },
-        }
-      );
+        `/api/kbob/materials?page=${currentPage}&pageSize=${pageSizeParam}${searchQuery}${versionParam}`);
       const data = await response.json();
 
       if (data.success) {

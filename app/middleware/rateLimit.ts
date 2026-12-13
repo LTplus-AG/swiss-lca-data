@@ -4,27 +4,20 @@ import { NextResponse } from "next/server";
 const rateLimit = new Map<string, { count: number; resetTime: number }>();
 
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const MAX_REQUESTS = 100; // Limit each IP/API key to 100 requests per window
+const MAX_REQUESTS = 300; // per IP (or per key for writes) per window, per instance
 
-export function rateLimiter(req: Request) {
-  // Get identifier (IP address or API key)
-  const apiKey = req.headers.get("x-api-key");
-  const authHeader = req.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null;
-  
-  // Use API key as identifier if available, otherwise use IP
-  const identifier = apiKey || bearerToken || req.headers.get("x-forwarded-for") || 'unknown';
-  
+let nextSweep = 0;
+
+/** `identifier` is a validated API key or the client IP (trustworthy on Vercel, see middleware). */
+export function rateLimiter(identifier: string) {
   const now = Date.now();
-  const windowStart = now - WINDOW_MS;
-  
-  // Clean up expired entries
-  for (const [key, value] of rateLimit.entries()) {
-    if (value.resetTime < now) {
-      rateLimit.delete(key);
-    }
+
+  // Drop expired entries, at most once a minute rather than on every request.
+  if (now > nextSweep) {
+    for (const [key, value] of rateLimit.entries()) if (value.resetTime < now) rateLimit.delete(key);
+    nextSweep = now + 60_000;
   }
-  
+
   // Get or create rate limit entry
   const currentLimit = rateLimit.get(identifier) || {
     count: 0,

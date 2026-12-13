@@ -42,8 +42,6 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 
-import { clientConfig } from "@/lib/client-config";
-
 interface Material {
   id: string;
   nameDE: string;
@@ -106,11 +104,7 @@ export function Page() {
     const fetchMaterials = async () => {
       try {
         setLoading(true);
-        const response = await fetch("/api/kbob/materials", {
-          headers: {
-            'Authorization': `Bearer ${clientConfig.API_KEY}`
-          }
-        });
+        const response = await fetch("/api/kbob/materials");
         if (!response.ok) {
           throw new Error("Failed to fetch materials");
         }
@@ -138,11 +132,7 @@ export function Page() {
   useEffect(() => {
     const fetchFields = async () => {
       try {
-        const response = await fetch("/api/kbob/materials/fields", {
-          headers: {
-            'Authorization': `Bearer ${clientConfig.API_KEY}`
-          }
-        });
+        const response = await fetch("/api/kbob/materials/fields");
         if (!response.ok) {
           throw new Error("Failed to fetch fields");
         }
@@ -339,8 +329,7 @@ export function Page() {
           const response = await fetch("/api/export/excel", {
             method: "POST",
             headers: {
-              "Content-Type": "application/json",
-              'Authorization': `Bearer ${clientConfig.API_KEY}`
+              "Content-Type": "application/json"
             },
             body: JSON.stringify({
               materials: selectedMaterialsData,

@@ -15,20 +15,23 @@ function bearer(request: Request) {
   return header.startsWith("Bearer ") ? header.slice(7).trim() : null;
 }
 
-function matchesAny(request: Request, envList: string | undefined): boolean {
-  const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  const given = [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
-  return given.some((g) => keys.some((k) => safeEqual(g, k)));
+/** The keys a request presents, as `Authorization: Bearer <key>` or `x-api-key`. */
+function presentedKeys(request: Request): string[] {
+  return [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
 }
 
-/** A read key from API_KEYS, as `Authorization: Bearer <key>` or `x-api-key`. */
-export const hasApiKey = (request: Request) => matchesAny(request, process.env.API_KEYS);
-
+/** The first presented key that is in `envList`, or null. */
+function matchedKey(request: Request, envList: string | undefined): string | null {
+  const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+  return presentedKeys(request).find((g) => keys.some((k) => safeEqual(g, k))) ?? null;
+}
 /**
- * A key from ADMIN_API_KEYS. Separate from API_KEYS: the first API key has
- * been shipped in the browser bundle, so read keys must never authorize writes.
+ * The ADMIN_API_KEYS key a request presents, or null. The old read keys (API_KEYS)
+ * authorize nothing any more: reads are public, and the first of them was shipped
+ * in the browser bundle, so it must never authorize writes.
  */
-export const hasAdminKey = (request: Request) => matchesAny(request, process.env.ADMIN_API_KEYS);
+export const adminKey = (request: Request) => matchedKey(request, process.env.ADMIN_API_KEYS);
+export const hasAdminKey = (request: Request) => adminKey(request) !== null;
 
 /** Vercel cron sends `Authorization: Bearer $CRON_SECRET` when CRON_SECRET is set. */
 export function isCron(request: Request): boolean {

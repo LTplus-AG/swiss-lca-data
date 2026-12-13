@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { clientConfig } from "@/lib/client-config";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -84,9 +83,6 @@ interface DocumentationSection {
   usage?: string;
   description?: Array<{ title: string; content: string }>; // Make description optional
 }
-
-/** Read-key header for the page's own API calls; empty when no key is configured. */
-const authHeaders: Record<string, string> = clientConfig.API_KEY ? { Authorization: `Bearer ${clientConfig.API_KEY}` } : {};
 
 // Define METRIC_OPTIONS before it's used in API_ENDPOINTS
 const METRIC_OPTIONS = [
@@ -364,12 +360,12 @@ const DOCUMENTATION_SECTIONS = {
       {
         title: "Authentication",
         content:
-          "The API uses JWT Bearer tokens for authentication. Tokens must be included in the Authorization header of each request.",
+          "Reading KBOB data is public: GET requests need no key.",
       },
       {
         title: "Rate Limiting",
         content:
-          "If applicable, rate limits are enforced based on the API plan.",
+          "About 300 requests per 15 minutes per IP address (best effort, counted per server instance).",
       },
       {
         title: "Usage Tracking",
@@ -384,10 +380,6 @@ const DOCUMENTATION_SECTIONS = {
         title: "Versioning",
         content:
           "API responses include a 'version' field in the metadata indicating which KBOB data version is being returned. You can request a specific version using the 'version' query parameter (e.g. ?version=7.0).",
-      },
-      {
-        title: "API Key Management",
-        content: "Revoked keys cannot be used for authentication.",
       },
     ],
   },
@@ -792,7 +784,7 @@ export default function ApiAccessPage() {
   useEffect(() => {
     const fetchVersions = async () => {
       try {
-        const response = await fetch("/api/kbob/versions", { headers: authHeaders });
+        const response = await fetch("/api/kbob/versions");
         const data = await response.json();
         if (data.versions) {
           const versionOptions = [
@@ -881,13 +873,7 @@ export default function ApiAccessPage() {
 
     return `const baseUrl = "https://lcadata.ch"; 
 
-fetch('${fullUrl}', {
-  method: '${selectedEndpoint.method}',
-  headers: {
-    'Content-Type': 'application/json',
-    'Authorization': 'Bearer YOUR_API_KEY'
-  }
-})
+fetch('${fullUrl}')
   .then(response => response.json())
   .then(data => console.log(data))
   .catch(error => console.error('Error:', error));`;
@@ -920,7 +906,7 @@ fetch('${fullUrl}', {
 
       const response = await fetch(fullUrl, {
         method: selectedEndpoint.method,
-        headers: { "Content-Type": "application/json", ...authHeaders },
+        headers: { "Content-Type": "application/json" },
       });
 
       const data = await response.json();
@@ -967,7 +953,7 @@ fetch('${fullUrl}', {
   const fetchRandomUUIDs = async (count: number = 2) => {
     try {
       const versionParam = params.version ? `?version=${params.version}` : "";
-      const response = await fetch(`/api/kbob/materials${versionParam}`, { headers: authHeaders });
+      const response = await fetch(`/api/kbob/materials${versionParam}`);
       const data = await response.json();
       if (data.success && data.materials.length >= count) {
         // Get 'count' number of different materials
