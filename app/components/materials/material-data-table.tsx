@@ -32,7 +32,7 @@ import {
   SlidersHorizontal,
   History,
 } from "lucide-react";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Select,
   SelectContent,
@@ -224,7 +224,11 @@ export function MaterialsTableComponent() {
   }, [columns, columnSearchTerm]);
 
   // Update fetchAllMaterials function to use pagination
+  // Only the newest request may update state; older responses are dropped.
+  const latestRequest = useRef(0);
   const fetchMaterials = async (currentPage: number) => {
+    const requestId = ++latestRequest.current;
+    const isStale = () => requestId !== latestRequest.current;
     try {
       setLoading(true);
       setFetchError(null);
@@ -237,6 +241,7 @@ export function MaterialsTableComponent() {
         `/api/kbob/materials?page=${currentPage}&pageSize=${pageSizeParam}${searchQuery}${versionParam}`,
       );
       const data = await response.json();
+      if (isStale()) return;
 
       if (response.ok && data.success) {
         setAllMaterials(data.materials);
@@ -248,14 +253,17 @@ export function MaterialsTableComponent() {
         setFetchError(response.status === 429 ? "Too many requests. Try again in a few minutes." : "Could not load materials.");
         setAllMaterials([]);
         setDisplayedMaterials([]);
+        setTotalPages(1);
       }
     } catch (error) {
+      if (isStale()) return;
       console.error("Error fetching materials:", error);
       setFetchError("Could not load materials.");
       setAllMaterials([]);
       setDisplayedMaterials([]);
+      setTotalPages(1);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   };
 

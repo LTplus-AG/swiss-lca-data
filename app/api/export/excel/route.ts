@@ -15,8 +15,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
   try {
-    const { materials, metadata } = await request.json();
+    const body = await request.json();
     const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
+    const { materials, metadata } = isObject(body) ? body : {};
     if (
       !Array.isArray(materials) ||
       materials.length > MAX_ROWS ||

@@ -11,7 +11,9 @@ describe("excel export", () => {
   it("refuses null exportInfo and non-object rows with 400", async () => {
     expect((await post({ materials: [], metadata: { exportInfo: null } })).status).toBe(400);
     expect((await post({ materials: [null], metadata: { exportInfo: {} } })).status).toBe(400);
-    expect((await post({ materials: [[1, 2]], metadata: { exportInfo: [] } })).status).toBe(400);
+    expect((await post({ materials: [[1, 2]], metadata: { exportInfo: {} } })).status).toBe(400);
+    expect((await post({ materials: [], metadata: { exportInfo: [] } })).status).toBe(400);
+    expect((await post(null)).status).toBe(400);
   });
   it("builds an xlsx for a valid body", async () => {
     expect((await post({ materials: [{ id: "01.001" }], metadata: { exportInfo: { by: "test" } } })).status).toBe(200);
