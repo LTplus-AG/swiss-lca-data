@@ -111,7 +111,8 @@ export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http
 
 export type SlackReply = { replace_original: boolean; text: string };
 
-// A click that finds the decision lock held retries for up to 30 s (see LOCK_TTL_S in store.ts).
+// A click that finds the decision lock held retries for about 30 s. Sized to leave room for one
+// decision inside the routes' 60 s maxDuration, not to the 90 s lock TTL.
 const BUSY_RETRY_MS = 1_000;
 const BUSY_RETRIES = 30;
 
@@ -130,8 +131,14 @@ export async function decideFromSlack(
     } catch (e) {
       error = e;
       if (!(e instanceof BusyError)) break;
-      await wait(BUSY_RETRY_MS);
+      if (attempt < BUSY_RETRIES) await wait(BUSY_RETRY_MS);
     }
+  }
+  if (error instanceof BusyError) {
+    // Still locked, e.g. a holder that died before unlocking: the record may be decided anyway.
+    const state = await pipeline.getState().catch(() => null);
+    const decided = state?.versions.find((v) => v.id === ref && v.status === (approve ? "approved" : "rejected"));
+    if (decided) error = new AlreadyDecidedError(decided, decided.id === state?.current?.id);
   }
   // A repeated click (lost reply, double click, a decision made elsewhere): credit no one.
   if (error instanceof AlreadyDecidedError) {

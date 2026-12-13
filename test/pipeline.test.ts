@@ -311,6 +311,14 @@ describe("KBOB update path", () => {
     expect(await decideFromSlack(ctx.pipeline, record.id, false, "bob")).toMatchObject({ replace_original: false });
   });
 
+  it("says 'already' even when a dead holder still has the lock", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.reject(record.id);
+    await fileStore(ctx.dir).tryLock(); // never released
+    const reply = await decideFromSlack(ctx.pipeline, record.id, false, "bob", async () => {});
+    expect(reply).toEqual({ replace_original: true, text: "KBOB 9.0 is already rejected." });
+  });
+
   it("decides two simultaneous Slack clicks once", async () => {
     const { record } = await ctx.pipeline.check();
     const fast = () => new Promise<void>((r) => setTimeout(r, 5));
