@@ -552,11 +552,13 @@ describe("KBOB update path", () => {
     expect((await pipeline.check()).status).toBe("up-to-date");
   });
 
-  it("says so when a pending record offered again cannot be reloaded", async () => {
-    const { record } = await ctx.pipeline.check();
-    writeFileSync(path.join(ctx.dir, record.datasetUrl.replace(/^file:\/\//, "")), "not json");
+  it.each(["not json", "{}"])("says so when a pending record offered again cannot be reloaded (%s)", async (stored) => {
+    await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    const { record } = await later.check();
+    writeFileSync(path.join(ctx.dir, record.datasetUrl.replace(/^file:\/\//, "")), stored);
 
-    const offered = await ctx.pipeline.check();
+    const offered = await later.check();
     expect(offered.status).toBe("awaiting-approval");
     expect(offered.warnings).toEqual([`Could not reload ${record.id}; its warnings and changes are missing here.`]);
   });
@@ -582,13 +584,14 @@ describe("KBOB update path", () => {
   });
 
   it.each([
-    ["cannot read", "not json"],
-    ["cannot compare against", "{}"],
-  ])("names the current dataset when it %s it", async (_, stored) => {
+    ["cannot read", "not json", "Could not read"],
+    ["cannot use", "{}", "Could not read"],
+    ["cannot compare against", JSON.stringify({ materials: [null], warnings: [] }), "Could not compare against"],
+  ])("names the current dataset when it %s it", async (_, stored, says) => {
     const { record: current } = await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
     writeFileSync(path.join(ctx.dir, current.datasetUrl.replace(/^file:\/\//, "")), stored);
     const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
-    const note = `Could not read ${current.id} to compare against; changes are missing here.`;
+    const note = says === "Could not read" ? `Could not read ${current.id} to compare against; changes are missing here.` : `Could not compare against ${current.id}; changes are missing here.`;
 
     for (const result of [await later.check(), await later.check()]) {
       expect(result.changes).toBeUndefined();

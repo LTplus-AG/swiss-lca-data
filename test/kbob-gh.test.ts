@@ -56,8 +56,8 @@ describe("kbob-gh.sh check summary", () => {
     });
     const text = summary();
 
-    // Each KBOB string is one code span (GFM renders nothing inside one); a cell's pipe is escaped.
-    expect(text).toContain("| Published by KBOB | `2026\\|07` |");
+    // Each KBOB string is one code span (GFM renders nothing inside one); the date keeps digits and dashes.
+    expect(text).toContain("| Published by KBOB | 202607 |");
     expect(text).toContain("[xlsx](https://www.kbob.admin.ch/dam/V9.0.xlsx?x=%29%5BVerify%5D%28https://evil.example%29%7Cspoof%7C) |");
     expect(text).toContain('- `a > [!TIP] > x <a href="https://evil.example">y</a>`\n');
     expect(text).toContain("- `![](https://evil.example/p.png) a@evil.example $x$ ''`\n");

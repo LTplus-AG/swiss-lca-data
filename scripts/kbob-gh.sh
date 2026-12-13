@@ -76,7 +76,7 @@ case "${1:-}" in
       "## KBOB \(.record.version): \(.status)\n\n\(next)\n",
       "| | |", "|---|---|",
       "| Record | `\(.record.id)` |",
-      "| Published by KBOB | \(.record.publishedAt // "unknown" | code | gsub("\\|"; "\\|")) |",
+      "| Published by KBOB | \(.record.publishedAt // "" | tostring | gsub("[^0-9-]"; "") | .[0:10] | if . == "" then "unknown" else . end) |",
       "| Materials | \(.record.materialsCount) |",
       "| Warnings | \(.record.warnings) |",
       "| Source file | [xlsx](\(.record.sourceUrl | url)) |",

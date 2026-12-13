@@ -231,8 +231,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function load(record: VersionRecord) {
     try {
       const dataset = await store.getDataset(record);
-      if (!dataset) console.error(`[kbob] no stored dataset for ${record.id}`);
-      return dataset;
+      if (Array.isArray(dataset?.materials) && Array.isArray(dataset.warnings)) return dataset;
+      console.error(`[kbob] no usable stored dataset for ${record.id}`);
+      return null;
     } catch (error) {
       console.error(`[kbob] could not read ${record.id}`, error);
       return null;
@@ -242,12 +243,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** Warnings and changes against current. A current dataset that could not be read is named, not hidden. */
   function review(current: VersionRecord | null, before: KbobDataset | null, materials: KbobDataset["materials"], warnings: string[]) {
     if (!current) return { warnings };
+    if (!before) return { warnings: [`Could not read ${current.id} to compare against; changes are missing here.`, ...warnings] };
     try {
-      if (before) return { warnings, changes: compareMaterials(current.id, before.materials, materials) };
+      return { warnings, changes: compareMaterials(current.id, before.materials, materials) };
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);
+      return { warnings: [`Could not compare against ${current.id}; changes are missing here.`, ...warnings] };
     }
-    return { warnings: [`Could not read ${current.id} to compare against; changes are missing here.`, ...warnings] };
   }
 
   async function reportFailure<T>(step: string, run: () => Promise<T>): Promise<T> {
