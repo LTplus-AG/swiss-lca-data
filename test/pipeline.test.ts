@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createKbobPipeline, fileStore, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
+import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
 import { fakeFetch, PAGE, redirectTo, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
@@ -12,12 +12,18 @@ const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
 const pendingVersions = async (p: ReturnType<typeof setup>["pipeline"]) =>
   (await p.getState()).versions.filter((v) => v.status === "pending").map((v) => v.version);
 
-/** A pipeline on `dir` serving V9.0 whose dataset write waits for `release()`; `atWrite` resolves when it gets there. */
-function stalledAtWrite(dir: string, at?: string) {
+/** A pause point: code awaits `resume` after calling `reached()`; the test awaits `at`, then calls `release()`. */
+function gate() {
   let reached!: () => void;
   let release!: () => void;
-  const atWrite = new Promise<void>((r) => (reached = r));
+  const at = new Promise<void>((r) => (reached = r));
   const resume = new Promise<void>((r) => (release = r));
+  return { reached, at, resume, release };
+}
+
+/** A pipeline on `dir` serving V9.0 whose dataset write waits for `release()`; `atWrite` resolves when it gets there. */
+function stalledAtWrite(dir: string, at?: string) {
+  const { reached, at: atWrite, resume, release } = gate();
   const base = fileStore(dir);
   const events: KbobEvent[] = [];
   const pipeline = createKbobPipeline({
@@ -241,10 +247,7 @@ describe("KBOB update path", () => {
   it("serves KBOB's replacement for its label after a slow download of the original finishes last", async () => {
     // The original's download starts at 08:59, before KBOB swaps the file, and finishes at 09:05.
     let clock = "2026-12-13T08:59:00Z";
-    let reached!: () => void;
-    let release!: () => void;
-    const atDownload = new Promise<void>((r) => (reached = r));
-    const resume = new Promise<void>((r) => (release = r));
+    const { reached, at: atDownload, resume, release } = gate();
     const serve = fakeFetch();
     const slow = createKbobPipeline({
       store: fileStore(ctx.dir),
@@ -289,6 +292,7 @@ describe("KBOB update path", () => {
       /^Could not approve KBOB 9\.0-\w+: could not check which file KBOB serves under 9\.0 \(GET .* returned 503\)\. Try again\.$/,
     );
     expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
+    await expect(down.approve(record.id, { current: "unless-older" })).rejects.toBeInstanceOf(KbobUnreachableError);
   });
 
   it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {

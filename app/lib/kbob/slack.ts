@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { safeEqual } from "../auth";
-import { AlreadyDecidedError, BusyError, ConflictError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
+import { AlreadyDecidedError, BusyError, ConflictError, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
 
 export const APPROVE_ACTION = "approve_kbob_ingestion";
 export const REJECT_ACTION = "reject_kbob_ingestion";
@@ -139,7 +139,7 @@ export async function decideFromSlack(
     return { replace_original: true, text: `KBOB ${error.record.version} is already ${error.record.status}.${note}` };
   }
   // Our own errors explain themselves; anything else (KV, Blob) stays in the server log.
-  const known = error instanceof ConflictError || error instanceof UnknownVersionError;
+  const known = error instanceof ConflictError || error instanceof UnknownVersionError || error instanceof KbobUnreachableError;
   if (!known) console.error("[kbob] Slack decision failed", error);
   const reason = known ? (error as Error).message : "internal error, see the server log";
   return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${reason}` };

@@ -102,7 +102,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       return publication && (await download(publication.url, signal)).sha256;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      throw new ConflictError(`could not check which file KBOB serves under ${version} (${reason}). Try again.`);
+      throw new KbobUnreachableError(`could not check which file KBOB serves under ${version} (${reason}). Try again.`, {
+        cause: error,
+      });
     }
   }
 
@@ -315,8 +317,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // With nothing current, any approved file beats serving none.
         const superseded =
           unlessOlder &&
-          notOlder &&
           state.current !== null &&
+          notOlder &&
           state.versions.some((v) => v.version === found.version && v.id !== found.id) &&
           (await servedSha256(found.version)) !== found.sha256;
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
@@ -401,6 +403,11 @@ export class AlreadyDecidedError extends ConflictError {
   ) {
     super(`${record.id} is already ${record.status}.`);
   }
+}
+
+/** KBOB's site could not be reached or answered with an error. Retrying later is safe. */
+export class KbobUnreachableError extends Error {
+  name = "KbobUnreachableError";
 }
 
 /** Another decision holds the lock. Retrying shortly is safe. */

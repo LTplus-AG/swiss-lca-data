@@ -67,6 +67,7 @@ export type KbobSource = {
 export type KbobDataset = {
   schemaVersion: typeof SCHEMA_VERSION;
   source: KbobSource;
+  /** When the download from KBOB started. */
   ingestedAt: string;
   indicators: Record<IndicatorKey, IndicatorInfo>;
   modules: Record<ModuleKey, string>;
