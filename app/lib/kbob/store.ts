@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import type { KbobDataset, LegacyMaterial } from "./dataset";
@@ -26,6 +27,8 @@ export type VersionRecord = {
  */
 export interface KbobStore {
   listRecords(): Promise<VersionRecord[]>;
+  /** Store a new record. False, and nothing written, when the id already exists. */
+  addRecord(record: VersionRecord): Promise<boolean>;
   putRecord(record: VersionRecord): Promise<void>;
   /** Id of the current record. */
   getCurrent(): Promise<string | null>;
@@ -33,7 +36,15 @@ export interface KbobStore {
   putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
+  /**
+   * One approve or reject at a time. False when another holds the lock. It
+   * expires after LOCK_TTL_S, so a crashed holder cannot block decisions.
+   */
+  tryLock(): Promise<boolean>;
+  unlock(): Promise<void>;
 }
+
+const LOCK_TTL_S = 30;
 
 export function recordId(version: string, sha256: string) {
   return `${version}-${sha256.slice(0, 12)}`;
@@ -58,10 +69,11 @@ export function fileStore(dir: string): KbobStore {
   // (local server while the CLI runs) never sees half a file.
   const writeJson = async (p: string, value: unknown) => {
     await fs.mkdir(path.dirname(p), { recursive: true });
-    const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${p}.${randomUUID()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(value));
     await fs.rename(tmp, p);
   };
+  const lockFile = file("decision.lock");
   const fromUrl = (url: string) => file(url.replace(/^file:\/\//, ""));
 
   return {
@@ -69,6 +81,17 @@ export function fileStore(dir: string): KbobStore {
       const names = await fs.readdir(file("records")).catch(() => [] as string[]);
       const records = await Promise.all(names.filter((n) => n.endsWith(".json")).map((n) => readJson<VersionRecord>(file("records", n))));
       return records.filter((r): r is VersionRecord => r !== null);
+    },
+    async addRecord(record) {
+      const p = file("records", `${record.id}.json`);
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      try {
+        await fs.writeFile(p, JSON.stringify(record), { flag: "wx" });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
+      }
     },
     putRecord: (record) => writeJson(file("records", `${record.id}.json`), record),
     getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
@@ -81,9 +104,23 @@ export function fileStore(dir: string): KbobStore {
     },
     getDataset: (record) => readJson<KbobDataset>(fromUrl(record.datasetUrl)),
     getLegacy: (record) => readJson<LegacyMaterial[]>(fromUrl(legacyUrl(record))),
+    async tryLock() {
+      await fs.mkdir(dir, { recursive: true });
+      const stat = await fs.stat(lockFile).catch(() => null);
+      if (stat && Date.now() - stat.mtimeMs > LOCK_TTL_S * 1000) await fs.rm(lockFile, { force: true });
+      try {
+        await fs.writeFile(lockFile, String(process.pid), { flag: "wx" });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
+      }
+    },
+    unlock: () => fs.rm(lockFile, { force: true }),
   };
 }
 
+const LOCK_KEY = "kbob:v1:decision-lock";
 const RECORDS_KEY = "kbob:v1:records"; // hash: record id -> record
 const CURRENT_KEY = "kbob:v1:current";
 
@@ -113,6 +150,9 @@ export function vercelStore(): KbobStore {
     async listRecords() {
       return Object.values((await (await kv()).hgetall<Record<string, VersionRecord>>(RECORDS_KEY)) ?? {});
     },
+    async addRecord(record) {
+      return (await (await kv()).hsetnx(RECORDS_KEY, record.id, record)) === 1;
+    },
     async putRecord(record) {
       await (await kv()).hset(RECORDS_KEY, { [record.id]: record });
     },
@@ -139,5 +179,11 @@ export function vercelStore(): KbobStore {
     },
     getDataset: (record) => fetchJson<KbobDataset>(record.datasetUrl),
     getLegacy: (record) => fetchJson<LegacyMaterial[]>(legacyUrl(record)),
+    async tryLock() {
+      return (await (await kv()).set(LOCK_KEY, Date.now(), { nx: true, ex: LOCK_TTL_S })) === "OK";
+    },
+    async unlock() {
+      await (await kv()).del(LOCK_KEY);
+    },
   };
 }

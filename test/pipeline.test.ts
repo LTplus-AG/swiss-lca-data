@@ -196,7 +196,7 @@ describe("KBOB update path", () => {
     expect((await pipeline.reject(record.id)).status).toBe("rejected");
   });
 
-  it("decides unless-older on a fresh read, so a later backfill approval cannot move current back", async () => {
+  it("decides unless-older on the state read under the lock, so a later backfill approval cannot move current back", async () => {
     await ctx.pipeline.check(); // 9.0 pending
     const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
     const { record: backfill } = await pipeline.ingestVersion("8.02");
@@ -249,6 +249,53 @@ describe("KBOB update path", () => {
     expect(broken.events.at(-1)).toMatchObject({ kind: "failed" });
     expect((await broken.pipeline.getState()).versions).toEqual([]);
   });
+
+  it("runs one decision at a time, so approve and reject cannot both win", async () => {
+    const { record } = await ctx.pipeline.check();
+    const results = await Promise.allSettled([
+      ctx.pipeline.approve(record.id, { onlyPending: true }),
+      ctx.pipeline.reject(record.id, { onlyPending: true }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(String((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason)).toMatch(/Try again/);
+    // The lock is released afterwards.
+    await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
+  });
+
+  it("never lets a concurrent check overwrite a stored record or its decision", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id);
+    const store = fileStore(ctx.dir);
+    expect(await store.addRecord({ ...record, status: "pending" })).toBe(false);
+    expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
+  });
+
+  it.each(["setCurrent", "putRecord"] as const)(
+    "leaves a Slack approval whose %s write failed pending, so the same button can retry",
+    async (failing) => {
+      const { record } = await ctx.pipeline.check();
+      const store = fileStore(ctx.dir);
+      let failOnce = true;
+      const flaky = createKbobPipeline({
+        store: {
+          ...store,
+          [failing]: async (arg: never) => {
+            if (failOnce) throw ((failOnce = false), new Error("KV write failed"));
+            return (store[failing] as (a: never) => Promise<void>)(arg);
+          },
+        },
+        fetch: fakeFetch({}),
+        notify: async () => {},
+      });
+      const slackApprove = () => flaky.approve(record.id, { onlyPending: true, current: "unless-older" });
+      await expect(slackApprove()).rejects.toThrow(/KV write/);
+      expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
+      expect(await ctx.pipeline.getDataset()).toBeNull(); // a pointer to a pending record serves nothing
+
+      expect((await slackApprove()).current).toBe(true);
+      expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
+    },
+  );
 
   it("refuses unknown versions", async () => {
     await expect(ctx.pipeline.approve("42.0")).rejects.toThrow(/Unknown KBOB version/);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { unknownVersion } from "@/api/kbob/lib/respond";
 
 function normalizeUUID(uuid: string): string {
   // Remove any non-alphanumeric characters and convert to uppercase
@@ -15,16 +16,6 @@ export async function GET(
     const version = searchParams.get("version");
     const loaded = await loadMaterials(version);
     if (!loaded) return unknownVersion(version);
-
-    if (loaded.materials.length === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "No materials found",
-        },
-        { status: 404 }
-      );
-    }
     const materials = loaded.materials;
 
     // Normalize the input UUID and the UUIDs in materials for comparison

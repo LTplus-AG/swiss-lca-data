@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { unknownVersion } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {

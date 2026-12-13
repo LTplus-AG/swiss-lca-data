@@ -83,12 +83,16 @@ const LAYOUT: [number, number, RegExp | string][] = [
   [3, COL.gwpTotal, /^Total/],
   [3, COL.gwpProd, /^Herstellung/],
   [3, COL.gwpDisp, /^Entsorgung/],
-  [5, COL.ubpTotal, "UBP"],
-  [5, COL.peTotal, "kWh oil-eq"],
-  [5, COL.peNonRenDisp, "kWh oil-eq"],
-  [5, COL.gwpTotal, "kg CO2-eq"],
-  [5, COL.biogenicCarbon, "kg C"],
+  // Every indicator column states its unit two rows under the subheadings.
+  ...unitChecks(COL.ubpTotal, COL.ubpDisp, "UBP"),
+  ...unitChecks(COL.peTotal, COL.peNonRenDisp, "kWh oil-eq"),
+  ...unitChecks(COL.gwpTotal, COL.gwpDisp, "kg CO2-eq"),
+  ...unitChecks(COL.biogenicCarbon, COL.biogenicCarbon, "kg C"),
 ];
+
+function unitChecks(from: number, to: number, unit: string): [number, number, string][] {
+  return Array.from({ length: to - from + 1 }, (_, i) => [5, from + i, unit]);
+}
 
 const MATERIAL_ID_RE = /^\d{2}\.\d{3}/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

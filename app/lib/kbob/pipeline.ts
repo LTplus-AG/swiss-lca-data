@@ -86,8 +86,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (!currentId) return { current: null, versions };
     const pointed = versions.find((v) => v.id === currentId);
     if (pointed?.status === "approved") return { current: pointed, versions };
-    // Only an approved record is ever served. If a racing reject landed after an approve's
-    // setCurrent, or the pointer names a missing record, serve the newest approved one.
+    // Only an approved record is ever served. If the pointer names a record that is not
+    // approved (an approve between its two writes, or one whose record write failed) or a
+    // missing one, serve the newest approved one.
     console.error(`[kbob] current points at ${pointed?.status ?? "missing"} record ${currentId}; serving the newest approved one`);
     const approved = versions.filter((v) => v.status === "approved").sort(compareRecords);
     return { current: approved.at(-1) ?? null, versions };
@@ -152,7 +153,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       status: "pending",
       datasetUrl,
     };
-    await store.putRecord(record);
+    if (!(await store.addRecord(record))) {
+      // A concurrent check stored this file first and may already have a decision. Keep it.
+      const stored = (await store.listRecords()).find((v) => v.id === id)!;
+      return { status: STATUS_WHEN_KNOWN[stored.status], record: stored, warnings: [] };
+    }
     const replacesSameLabel = await notifyPending(state, record, warnings);
     return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings };
   }
@@ -190,6 +195,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     return { state, found };
   }
 
+  /** Approve and reject read state and write under one lock, so decisions never interleave. */
+  async function decide<T>(run: () => Promise<T>): Promise<T> {
+    if (!(await store.tryLock())) throw new ConflictError("Another KBOB approve or reject is running. Try again.");
+    try {
+      return await run();
+    } finally {
+      await store.unlock();
+    }
+  }
+
   async function resolve(ref: string): Promise<VersionRecord | null> {
     const state = await getState();
     if (ref === "current") return state.current;
@@ -202,13 +217,15 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     getState,
 
     /** One approved record per KBOB label (the one `?version=<label>` serves), newest version first. */
-    async published(): Promise<{ current: VersionRecord | null; versions: VersionRecord[] }> {
+    /** Also the newest pending record, from the same read, so one response never shows a record twice. */
+    async published(): Promise<{ current: VersionRecord | null; versions: VersionRecord[]; pending: VersionRecord | null }> {
       const state = await getState();
       const labels = [...new Set(state.versions.map((v) => v.version))].sort((a, b) => compareVersions(b, a));
       const versions = labels
         .map((label) => pick(state, label, (v) => v.status === "approved"))
         .filter((v): v is VersionRecord => v !== null);
-      return { current: state.current, versions };
+      const pending = state.versions.filter((v) => v.status === "pending").sort(compareRecords).at(-1) ?? null;
+      return { current: state.current, versions, pending };
     },
 
     /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
@@ -240,35 +257,37 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * so neither a backfill nor a superseded re-upload replaces current).
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
-    async approve(ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) {
-      const { state, found } = await findForAction(ref, options.onlyPending);
-      const record = { ...found, status: "approved" as const };
-      await store.putRecord(record);
-      let makeCurrent = options.current !== false;
-      if (options.current === "unless-older") {
-        // Decide on a fresh read: narrows (does not close) the window in which two Slack
-        // approvals clicked together both act on the same old current and move it backwards.
-        const latest = (await getState()).current;
-        makeCurrent = !latest || compareRecords(found, latest) >= 0;
-      }
-      if (makeCurrent) await store.setCurrent(record.id);
-      const current = makeCurrent || record.id === state.current?.id;
-      await notify({ kind: "approved", record, previous: state.current, current });
-      return { record, current };
-    },
+    approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
+      decide(async () => {
+        const { state, found } = await findForAction(ref, options.onlyPending);
+        const record = { ...found, status: "approved" as const };
+        const makeCurrent =
+          options.current === "unless-older"
+            ? !state.current || compareRecords(found, state.current) >= 0
+            : options.current !== false;
+        // Pointer first. getState never serves a pending record, so until the record says
+        // approved reads fall back to the newest approved one; if the record write fails, it
+        // stays pending and the same Slack button can retry.
+        if (makeCurrent) await store.setCurrent(record.id);
+        await store.putRecord(record);
+        const current = makeCurrent || record.id === state.current?.id;
+        await notify({ kind: "approved", record, previous: state.current, current });
+        return { record, current };
+      }),
 
-    async reject(ref: string, options: { onlyPending?: boolean } = {}) {
-      const { state, found } = await findForAction(ref, options.onlyPending);
-      if (found.status === "rejected") throw new ConflictError(`${found.id} is already rejected.`);
-      if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
-      if (found.status === "approved" && found.id !== ref) {
-        throw new ConflictError(`No pending KBOB version "${ref}". Use the record id (${found.id}) to unpublish it.`);
-      }
-      const record = { ...found, status: "rejected" as const };
-      await store.putRecord(record);
-      await notify({ kind: "rejected", record });
-      return record;
-    },
+    reject: (ref: string, options: { onlyPending?: boolean } = {}) =>
+      decide(async () => {
+        const { state, found } = await findForAction(ref, options.onlyPending);
+        if (found.status === "rejected") throw new ConflictError(`${found.id} is already rejected.`);
+        if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
+        if (found.status === "approved" && found.id !== ref) {
+          throw new ConflictError(`No pending KBOB version "${ref}". Use the record id (${found.id}) to unpublish it.`);
+        }
+        const record = { ...found, status: "rejected" as const };
+        await store.putRecord(record);
+        await notify({ kind: "rejected", record });
+        return record;
+      }),
 
     /** The v1 dataset for an approved version, or the current one. Null when there is none. */
     async getDataset(ref: string = "current"): Promise<KbobDataset | null> {

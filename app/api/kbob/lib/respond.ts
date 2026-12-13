@@ -10,3 +10,6 @@ export function errorResponse(error: unknown) {
   if (status === 500) console.error("[kbob]", error);
   return NextResponse.json({ success: false, error: message }, { status });
 }
+
+/** For a version loadMaterials did not find. Not an empty success: clients would cache it as valid. */
+export const unknownVersion = (version: string | null) => errorResponse(new UnknownVersionError(version ?? ""));

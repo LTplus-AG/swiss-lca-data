@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { unknownVersion } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {
@@ -23,14 +24,6 @@ export async function GET(request: Request) {
     const loaded = await loadMaterials(version);
 
     if (!loaded) return unknownVersion(version);
-    if (loaded.materials.length === 0) {
-      return NextResponse.json({
-        success: true,
-        version: version || "current",
-        materials: [],
-        count: 0,
-      });
-    }
     const materials = loaded.materials;
 
     // Search materials based on language preference

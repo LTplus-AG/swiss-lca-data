@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
-import { compareVersions } from "@/lib/kbob/publications";
 import { errorResponse } from "@/api/kbob/lib/respond";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +11,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
-    const [{ current, versions }, state] = await Promise.all([kbob().published(), kbob().getState()]);
-    const pending = state.versions
-      .filter((v) => v.status === "pending")
-      .sort((a, b) => compareVersions(b.version, a.version))[0];
+    const { current, versions, pending } = await kbob().published();
     return NextResponse.json({
       success: true,
       versions: versions.map((v) => ({
