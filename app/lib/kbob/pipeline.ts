@@ -53,7 +53,7 @@ const USER_AGENT = "lcadata.ch KBOB sync (+https://www.lcadata.ch)";
 const KBOB_ORIGIN = new URL(KBOB_PAGE_URL).origin;
 const MAX_REDIRECTS = 5;
 /** Statuses worth retrying later. */
-const transient = (status: number) => status >= 500 || status === 408 || status === 429;
+const transient = (status: number) => [408, 429, 500, 502, 503, 504].includes(status);
 
 export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 
@@ -72,7 +72,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   const now = deps.now ?? (() => new Date());
 
   /**
-   * The body of a KBOB URL. A network failure, timeout, 5xx, 408 or 429 is a KbobUnreachableError;
+   * The body of a KBOB URL. A network failure, timeout, 408, 429, 500 or 502-504 is a KbobUnreachableError;
    * any other status, a URL off KBOB's site or a redirect loop is a plain Error. The 20 s default makes a stalled
    * download fail (and reach Slack) before the 60 s function limit.
    */
@@ -381,10 +381,11 @@ async function reach<T>(url: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    // fetch reports network failures as TypeError, timeouts as TimeoutError or AbortError.
+    // fetch reports network failures as TypeError, timeouts as TimeoutError or AbortError. A TypeError
+    // from a bug in the request itself looks the same; fetch gives no portable way to tell them apart.
     const network = error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name));
     if (!network) throw error;
-    throw new KbobUnreachableError(`GET ${url} failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw new KbobUnreachableError(`GET ${url} failed: ${(error as Error).message}`, { cause: error });
   }
 }
 

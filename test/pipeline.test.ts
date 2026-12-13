@@ -324,6 +324,17 @@ describe("KBOB update path", () => {
     await expect(broken.pipeline.check()).rejects.toBeInstanceOf(RangeError);
   });
 
+  it("counts network failures, timeouts and 503 as unreachable", async () => {
+    for (const failure of [
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Promise.reject(new DOMException("timed out", "TimeoutError")),
+      () => new Response("busy", { status: 503 }),
+    ]) {
+      const down = setup({ [V9_URL]: failure as () => Response });
+      await expect(down.pipeline.check()).rejects.toBeInstanceOf(KbobUnreachableError);
+    }
+  });
+
   it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {
     const { record } = await ctx.pipeline.check();
     await fileStore(ctx.dir).tryLock(); // never released
