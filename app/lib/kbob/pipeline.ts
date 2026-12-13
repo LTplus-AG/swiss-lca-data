@@ -337,7 +337,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const replaced = served !== null && served !== found.sha256;
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
-        // With nothing current, any approved file beats serving none, unless another approved file holds the label.
+        // A held label blocks Slack. A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
           ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
           : options.current !== false;

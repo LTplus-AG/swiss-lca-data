@@ -8,7 +8,7 @@ export const maxDuration = 60;
 /**
  * POST { action: "approve" | "reject", version, current?: boolean }
  * Same effect as the Slack buttons. Approving an older stored version is a rollback;
- * `current: false` publishes it without making it current. The answer's `superseded` says another file
+ * `current: false` publishes it without making it current. An approve answer's `superseded` says another file
  * answers for the label; `replaced` is always false here (only Slack asks KBOB).
  */
 export async function POST(request: Request) {
