@@ -3,7 +3,7 @@ import { kbob } from "@/lib/kbob";
 import { hasAdminKey } from "@/lib/auth";
 import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
 
-// LOCK_TTL_S (store.ts) and the Slack busy retry are sized to this bound.
+// LOCK_TTL_S (store.ts) is sized to this bound.
 export const maxDuration = 60;
 /**
  * POST { action: "approve" | "reject", version, current?: boolean }

@@ -191,11 +191,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       pick(state, ref, (v) => v.status === "pending") ??
       (onlyPending ? null : pick(state, ref, (v) => v.id === ref || v.status === "approved"));
     if (found) return { state, found };
-    if (!onlyPending) throw new UnknownVersionError(ref);
-    // A repeated button click: the record was decided already, by this click's twin or elsewhere.
-    const byId = state.versions.find((v) => v.id === ref);
-    if (byId?.status === outcome) throw new AlreadyDecidedError(byId, byId.id === state.current?.id);
-    throw new ConflictError(`No pending KBOB version "${ref}".`);
+    throw onlyPending ? settled(state, ref, outcome) : new UnknownVersionError(ref);
   }
 
   /** Approve and reject read state and write under one lock, so decisions never interleave. */
@@ -332,6 +328,16 @@ export class UnknownVersionError extends Error {
 /** The request conflicts with the current state (e.g. rejecting the current version). */
 export class ConflictError extends Error {
   name = "ConflictError";
+}
+
+/**
+ * Why an `onlyPending` action on `ref` cannot go ahead: already decided that way (a repeated
+ * button click), or not pending at all.
+ */
+export function settled(state: KbobState, ref: string, outcome: "approved" | "rejected"): ConflictError {
+  const record = state.versions.find((v) => v.id === ref);
+  if (record?.status === outcome) return new AlreadyDecidedError(record, record.id === state.current?.id);
+  return new ConflictError(`No pending KBOB version "${ref}".`);
 }
 
 /** An `onlyPending` action on a record that already has that outcome. */

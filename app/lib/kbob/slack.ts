@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { safeEqual } from "../auth";
-import { AlreadyDecidedError, BusyError, ConflictError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
+import { AlreadyDecidedError, BusyError, ConflictError, settled, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
 
 export const APPROVE_ACTION = "approve_kbob_ingestion";
 export const REJECT_ACTION = "reject_kbob_ingestion";
@@ -111,8 +111,8 @@ export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http
 
 export type SlackReply = { replace_original: boolean; text: string };
 
-// A click that finds the decision lock held retries for about 30 s. Sized to leave room for one
-// decision inside the routes' 60 s maxDuration, not to the 90 s lock TTL.
+// A click that finds the decision lock held retries for about 30 s, leaving room for one decision
+// inside the Slack route's 60 s maxDuration.
 const BUSY_RETRY_MS = 1_000;
 const BUSY_RETRIES = 30;
 
@@ -136,9 +136,9 @@ export async function decideFromSlack(
   }
   if (error instanceof BusyError) {
     // Still locked, e.g. a holder that died before unlocking: the record may be decided anyway.
-    const state = await pipeline.getState().catch(() => null);
-    const decided = state?.versions.find((v) => v.id === ref && v.status === (approve ? "approved" : "rejected"));
-    if (decided) error = new AlreadyDecidedError(decided, decided.id === state?.current?.id);
+    const state = await pipeline.getState().catch((e) => void console.error("[kbob] getState failed", e));
+    const pending = state?.versions.some((v) => v.id === ref && v.status === "pending");
+    if (state && !pending) error = settled(state, ref, approve ? "approved" : "rejected");
   }
   // A repeated click (lost reply, double click, a decision made elsewhere): credit no one.
   if (error instanceof AlreadyDecidedError) {
