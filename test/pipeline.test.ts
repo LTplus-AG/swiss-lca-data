@@ -257,7 +257,7 @@ describe("KBOB update path", () => {
     await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
 
     expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. KBOB no longer serves this file under 9.0, so it was not made current.",
+      "KBOB 9.0 approved by ana. Published, but another file answers for 9.0; current is unchanged.",
     );
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
@@ -378,10 +378,23 @@ describe("KBOB update path", () => {
   });
 
   it("makes a newer label current from Slack when KBOB no longer lists it", async () => {
-    const { replacement } = await ingestReplacementThenOriginal();
+    const { original, replacement } = await ingestReplacementThenOriginal();
     await moveCurrentTo802();
     const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
     expect(await unlisted.approve(replacement.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: false });
+    // The label is held now: a second file does not take it, or current, without KBOB's word.
+    expect(await unlisted.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect((await unlisted.getState()).current?.id).toBe(replacement.id);
+  });
+
+  it("keeps a superseded current record superseded on an admin re-approve without current", async () => {
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
+    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: true });
+    await now.approve(replacement.id, { current: false });
+    expect((await now.approve(original.id, { current: false })).superseded).toBe(true);
+
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
   it("never supersedes the current record on an admin re-approve", async () => {
@@ -439,7 +452,7 @@ describe("KBOB update path", () => {
     const now = setupServing(V9_REUPLOAD);
 
     expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. It is now current, though KBOB no longer serves this file under 9.0.",
+      "KBOB 9.0 approved by ana. It is now current, though another file answers for 9.0 once current moves on.",
     );
     expect((await now.getState()).current?.id).toBe(original.id);
   });

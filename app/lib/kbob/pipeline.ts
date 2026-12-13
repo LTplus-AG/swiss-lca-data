@@ -316,10 +316,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * - Slack, when another record shares the label, asks KBOB. The file KBOB serves takes the label
      *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
      *   becomes current only if nothing is current and no other approved file holds the label.
-     * - Otherwise (an admin approve, which never asks KBOB, or a label KBOB no longer lists): making
-     *   a record current takes its label; any other approval takes it only if no other approved file
-     *   holds it, and the record is `superseded` otherwise. To move a held label without asking
-     *   KBOB, make the right file current, then current again what should be current.
+     * - Otherwise (an admin approve, which never asks KBOB, or a label KBOB no longer lists), a record
+     *   takes its label if an admin makes it current or no other approved file holds the label, and
+     *   is `superseded` otherwise. Slack makes it current only in the second case. A current record
+     *   keeps what it had. To move a held label without asking KBOB, make the right file current,
+     *   then current again what should be current.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
@@ -336,10 +337,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
         // With nothing current, any approved file beats serving none, unless another approved file holds the label.
-        const makeCurrent = unlessOlder ? notOlder && (!replaced || (!state.current && !labelHeld)) : options.current !== false;
-        const current = makeCurrent || found.id === state.current?.id;
-        // KBOB's answer decides the label; without one, what ends up current keeps it, and anything else takes it only if free.
-        const labelsFile = served !== null ? !replaced : current || !labelHeld;
+        const makeCurrent = unlessOlder
+          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
+          : options.current !== false;
+        const wasCurrent = found.id === state.current?.id;
+        // KBOB's answer decides the label. Without one: made current or free takes it; current keeps what it had.
+        const labelsFile = served !== null ? !replaced : makeCurrent || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
@@ -351,6 +354,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }
         }
+        const current = makeCurrent || wasCurrent;
         await notify({ kind: "approved", record, previous: state.current, current });
         return { record, current, superseded: !labelsFile };
       }),
