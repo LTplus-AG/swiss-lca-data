@@ -244,11 +244,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     check: () =>
       reportFailure("check", async () => {
         // Remind about everything already pending first, so a lost Slack message cannot leave a
-        // release waiting unseen, even when today's file fails. (notify never throws.)
+        // release waiting unseen, even when today's file fails. All at once: a slow Slack then
+        // costs one 5 s timeout, not one per record, inside the 60 s limit. (notify never throws.)
         const state = await getState();
-        for (const record of state.versions.filter((v) => v.status === "pending")) {
-          await notifyPending(state, record, [], true);
-        }
+        await Promise.all(state.versions.filter((v) => v.status === "pending").map((r) => notifyPending(state, r, [], true)));
         return ingest((await listPublications())[0]);
       }),
 

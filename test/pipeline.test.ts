@@ -84,6 +84,24 @@ describe("KBOB update path", () => {
     await expect(setup({ [V802_URL]: declares82 }).pipeline.ingestVersion("8.02")).rejects.toThrow(/declares version 8\.2 .*listed as 8\.02/);
   });
 
+  it("sends the reminders at once, so a slow Slack costs one timeout, not one per record", async () => {
+    await ctx.pipeline.check(); // 9.0 pending
+    await setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline.ingestVersion("8.02"); // 8.02 pending
+    let inFlight = 0;
+    let most = 0;
+    const slow = createKbobPipeline({
+      store: fileStore(ctx.dir),
+      fetch: fakeFetch(),
+      notify: async () => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight--;
+      },
+    });
+    await slow.check();
+    expect(most).toBe(2);
+  });
+
   it("still reminds about pending records when the newest file is broken", async () => {
     await ctx.pipeline.check(); // 9.0 pending
     const broken = setup({ [V9_URL]: "<html>not an xlsx</html>" }, ctx.dir);
