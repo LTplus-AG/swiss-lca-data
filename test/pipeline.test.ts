@@ -336,8 +336,11 @@ describe("KBOB update path", () => {
   });
 
   it("refuses unknown versions, even while the decision lock is held", async () => {
+    await ctx.pipeline.check();
     await expect(ctx.pipeline.ingestVersion("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
-    await fileStore(ctx.dir).tryLock(); // never released
+    await expect(ctx.pipeline.approve("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
+    const store = fileStore(ctx.dir);
+    expect(await store.tryLock()).not.toBeNull(); // the failed lookup released it; now held for good
     await expect(ctx.pipeline.approve("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
     await expect(ctx.pipeline.reject("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
     expect(ctx.events.filter((e) => e.kind === "failed")).toEqual([]); // a typo is not a pipeline failure

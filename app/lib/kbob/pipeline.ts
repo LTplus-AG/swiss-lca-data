@@ -199,8 +199,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function decide<L, T>(lookup: () => Promise<L>, run: (found: L) => Promise<T>): Promise<T> {
     const token = await store.tryLock();
     if (!token) {
-      // Unlocked read: in fileStore, record and pointer are separate writes, so this can see
-      // either half of a running approve (local dev only; KV writes both in one MULTI).
+      // Unlocked read: in fileStore, record and pointer are separate writes, so an
+      // AlreadyDecidedError's "current" can be a moment stale (local dev only; KV uses MULTI).
       await lookup();
       throw new BusyError("Another KBOB approve or reject is running. Try again.");
     }
