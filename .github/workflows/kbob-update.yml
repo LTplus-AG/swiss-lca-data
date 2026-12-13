@@ -32,7 +32,7 @@ jobs:
       record: ${{ steps.check.outputs.record }}
       needs_approval: ${{ steps.check.outputs.needs_approval }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: check
         run: scripts/kbob-gh.sh check
         env:
@@ -48,7 +48,7 @@ jobs:
       group: kbob-approval
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: scripts/kbob-gh.sh approve "$RECORD"
         env:
           RECORD: ${{ needs.check.outputs.record }}
@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 5
     environment: kbob-approval
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: scripts/kbob-gh.sh reject "$RECORD"
         env:
           RECORD: ${{ inputs.reject }}
