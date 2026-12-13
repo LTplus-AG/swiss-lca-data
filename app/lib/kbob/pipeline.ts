@@ -52,8 +52,8 @@ const USER_AGENT = "lcadata.ch KBOB sync (+https://www.lcadata.ch)";
 /** The page and every file and redirect must stay on KBOB's own site, over HTTPS. */
 const KBOB_ORIGIN = new URL(KBOB_PAGE_URL).origin;
 const MAX_REDIRECTS = 5;
-/** Statuses worth retrying later. */
-const transient = (status: number) => [408, 429, 500, 502, 503, 504].includes(status);
+/** Statuses worth retrying later: 408, 429 and any 5xx but the permanent 501 and 505. */
+const transient = (status: number) => status === 408 || status === 429 || (status >= 500 && status !== 501 && status !== 505);
 
 export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 
