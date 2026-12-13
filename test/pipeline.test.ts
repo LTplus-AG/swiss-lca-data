@@ -581,9 +581,12 @@ describe("KBOB update path", () => {
     await expect(setup({ [V9_URL]: V9_AS_802 }, ctx.dir).pipeline.check()).rejects.toThrow(/declares version 8.02/);
   });
 
-  it("names the current dataset when it cannot compare against it", async () => {
+  it.each([
+    ["cannot read", "not json"],
+    ["cannot compare against", "{}"],
+  ])("names the current dataset when it %s it", async (_, stored) => {
     const { record: current } = await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
-    writeFileSync(path.join(ctx.dir, current.datasetUrl.replace(/^file:\/\//, "")), "not json");
+    writeFileSync(path.join(ctx.dir, current.datasetUrl.replace(/^file:\/\//, "")), stored);
     const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
     const note = `Could not read ${current.id} to compare against; changes are missing here.`;
 

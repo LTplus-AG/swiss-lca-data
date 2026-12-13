@@ -47,19 +47,21 @@ const pending = {
 };
 
 describe("kbob-gh.sh check summary", () => {
-  it("cannot be given links, images, callouts or table cells by KBOB's text", async () => {
+  it("cannot be given links, images, math, callouts or table cells by KBOB's text", async () => {
     const { summary } = await run(["check"], {
       status: "awaiting-approval",
-      record: pending,
-      warnings: ['a\n\n> [!TIP]\n> x <a href="https://evil.example">y</a>', "![](https://evil.example/pixel.png)"],
+      record: { ...pending, publishedAt: "2026|07" },
+      warnings: ['a\n\n> [!TIP]\n> x <a href="https://evil.example">y</a>', "![](https://evil.example/p.png) a@evil.example $x$ ``"],
       changes: { against: "8.02-c79dcfb24bd2", added: 1, removed: 0, changed: 0, examples: ["01.1 *Beton* [x](y) | `z`"] },
     });
     const text = summary();
 
+    // Each KBOB string is one code span (GFM renders nothing inside one); a cell's pipe is escaped.
+    expect(text).toContain("| Published by KBOB | `2026\\|07` |");
     expect(text).toContain("[xlsx](https://www.kbob.admin.ch/dam/V9.0.xlsx?x=%29%5BVerify%5D%28https://evil.example%29%7Cspoof%7C) |");
-    expect(text).toContain('- a \\> \\[\\!TIP\\] \\> x \\<a href="https://evil.example"\\>y\\</a\\>\n');
-    expect(text).toContain("- \\!\\[\\]\\(https://evil.example/pixel.png\\)\n");
-    expect(text).toContain("- 01.1 \\*Beton\\* \\[x\\]\\(y\\) \\| \\`z\\`\n");
+    expect(text).toContain('- `a > [!TIP] > x <a href="https://evil.example">y</a>`\n');
+    expect(text).toContain("- `![](https://evil.example/p.png) a@evil.example $x$ ''`\n");
+    expect(text).toContain("- `01.1 *Beton* [x](y) | 'z'`\n");
     expect(text).not.toMatch(/^>/m);
   });
 
@@ -69,7 +71,7 @@ describe("kbob-gh.sh check summary", () => {
     const bin = mkdtempSync(path.join(tmpdir(), "kbob-gh-bin-"));
     const real = (await promisify(execFile)("bash", ["-c", "command -v curl"])).stdout.trim();
     writeFileSync(path.join(bin, "curl"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >> "${bin}/argv"\nexec ${real} "$@"\n`, { mode: 0o755 });
-    const { requests } = await run(["check"], answer, { CRON_SECRET: 'se"cr\\et', PATH: `${bin}:${process.env.PATH}` }, "/");
+    const { requests } = await run(["check"], answer, { CRON_SECRET: 'se"cr\\et', PATH: `${bin}:${process.env.PATH}` }, "//");
 
     expect(requests.map((r) => [r.url, r.headers.authorization])).toEqual([["/api/cron/kbob", 'Bearer se"cr\\et']]);
     expect(readFileSync(path.join(bin, "argv"), "utf8")).not.toContain("se\"cr");

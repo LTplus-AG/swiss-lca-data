@@ -10,7 +10,7 @@
 set -euo pipefail
 
 api="${KBOB_API:-https://www.lcadata.ch}"
-api="${api%/}"
+while [[ $api == */ ]]; do api=${api%/}; done
 output="${GITHUB_OUTPUT:-/dev/stdout}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/stderr}"
 
@@ -60,10 +60,10 @@ case "${1:-}" in
     record=$(jq -r .record.id <<<"$res")
     needs_approval=$(jq -r '.record.status == "pending"' <<<"$res")
     { echo "status=$status"; echo "record=$record"; echo "needs_approval=$needs_approval"; } >>"$output"
-    # KBOB's text (warnings, material names, the file URL) is untrusted: it is flattened to one line,
-    # capped, and Markdown/HTML-escaped, so it cannot add links, images or callouts to the summary.
+    # KBOB's text (warnings, material names, the file URL) is untrusted. Text goes in a one-line, capped
+    # code span, where GFM renders no links, autolinks, images, HTML, math or callouts.
     jq -r --arg api "$api" '
-      def md: tostring | gsub("[\\r\\n\\t]+"; " ") | .[0:300] | gsub("(?<c>[\\\\`*_\\[\\]()|<>&!#~])"; "\\\(.c)");
+      def code: tostring | gsub("[\\r\\n\\t]+"; " ") | .[0:300] | gsub("`"; "\u0027") | "`\(.)`";
       def url: tostring | gsub("[\\r\\n\\t ]"; "") | gsub("\\("; "%28") | gsub("\\)"; "%29") | gsub("\\|"; "%7C")
         | gsub("<"; "%3C") | gsub(">"; "%3E") | gsub("\\["; "%5B") | gsub("\\]"; "%5D") | gsub("`"; "%60") | gsub("\""; "%22");
       def next:
@@ -76,7 +76,7 @@ case "${1:-}" in
       "## KBOB \(.record.version): \(.status)\n\n\(next)\n",
       "| | |", "|---|---|",
       "| Record | `\(.record.id)` |",
-      "| Published by KBOB | \(.record.publishedAt // "unknown" | md) |",
+      "| Published by KBOB | \(.record.publishedAt // "unknown" | code | gsub("\\|"; "\\|")) |",
       "| Materials | \(.record.materialsCount) |",
       "| Warnings | \(.record.warnings) |",
       "| Source file | [xlsx](\(.record.sourceUrl | url)) |",
@@ -84,11 +84,11 @@ case "${1:-}" in
       (if .changes then
         "\n### Changes against `\(.changes.against)`\n",
         "\(.changes.added) added, \(.changes.removed) removed, \(.changes.changed) changed\n",
-        (.changes.examples[] | "- \(md)")
+        (.changes.examples[] | "- \(code)")
       else empty end),
       (if (.warnings // []) | length > 0 then
         "\n### Warnings\n",
-        (.warnings[:20][] | "- \(md)"),
+        (.warnings[:20][] | "- \(code)"),
         (if (.warnings | length) > 20 then "- ... and \((.warnings | length) - 20) more" else empty end)
       else empty end)
     ' <<<"$res" >>"$summary"
