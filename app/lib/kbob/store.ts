@@ -54,7 +54,12 @@ export function recordId(version: string, sha256: string) {
   return `${version}-${sha256.slice(0, 12)}`;
 }
 
-const datasetKey = (dataset: KbobDataset) => `kbob/v1/${recordId(dataset.source.version, dataset.source.sha256)}`;
+/**
+ * A fresh path per ingest. Two checks can ingest the same file at once; each writes its own
+ * files, and the record addRecord lets in names the winner's, so nothing approved is rewritten.
+ */
+const datasetKey = (dataset: KbobDataset) =>
+  `kbob/v1/${recordId(dataset.source.version, dataset.source.sha256)}/${randomUUID()}`;
 
 /** The legacy-shape file is stored next to dataset.json. */
 const legacyUrl = (record: VersionRecord) => record.datasetUrl.replace(/dataset\.json$/, "legacy.json");

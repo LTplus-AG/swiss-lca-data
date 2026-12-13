@@ -1,13 +1,17 @@
 import * as XLSX from "xlsx";
 import type { Density, IndicatorValues, KbobMaterial, LegacyMaterial, Localized } from "./dataset";
+import { normalizeVersion } from "./publications";
 
 /** The file does not look like the KBOB layout this parser knows. Nothing is stored. */
 export class KbobLayoutError extends Error {
   name = "KbobLayoutError";
 }
 
-/** `legacy[i]` is `materials[i]` in the pre-v1 shape that /api/kbob/materials serves. */
-export type ParsedWorkbook = { materials: KbobMaterial[]; legacy: LegacyMaterial[]; warnings: string[] };
+/**
+ * `version` is the KBOB label the file declares in its title cell ("Version 8.02").
+ * `legacy[i]` is `materials[i]` in the pre-v1 shape that /api/kbob/materials serves.
+ */
+export type ParsedWorkbook = { version: string; materials: KbobMaterial[]; legacy: LegacyMaterial[]; warnings: string[] };
 
 // Column indexes of the "Baumaterialien Matériaux" sheet, stable from V5 to V9.0.
 const COL = {
@@ -115,6 +119,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
   const headerIndex = rows.findIndex((row) => /^ID-Nummer/i.test(text(row[COL.id]) ?? ""));
   if (headerIndex === -1) throw new KbobLayoutError('No header row starting with "ID-Nummer".');
   checkLayout(rows, headerIndex);
+  const version = declaredVersion(rows.slice(0, headerIndex));
 
   const warnings: string[] = [];
   const materials: KbobMaterial[] = [];
@@ -142,6 +147,10 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     }
 
     if (!group) throw new KbobLayoutError(`${line} has a UUID before any group heading.`);
+    // A lost heading would otherwise file a whole group under the one before it.
+    if (id?.split(".")[0].padStart(2, "0") !== group.id) {
+      throw new KbobLayoutError(`${line} is under group ${group.id}. Is a group heading missing?`);
+    }
     const key = uuid.toLowerCase();
     if (seen.has(key)) {
       warnings.push(`${line}: UUID ${key} already used by ${seen.get(key)}. Kept the first, skipped this one.`);
@@ -185,7 +194,16 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
   }
 
   if (materials.length === 0) throw new KbobLayoutError("No material rows found.");
-  return { materials, legacy, warnings };
+  return { version, materials, legacy, warnings };
+}
+
+/** Every release from 5.0 to 9.0 names itself in P1, e.g. "KBOB/ecobau-Liste 2022, Version 9.0". */
+function declaredVersion(titleRows: Row[]): string {
+  for (const cell of titleRows.flat()) {
+    const match = /\bVersion\s+(\d+(?:\.\d+)?)\b/i.exec(text(cell) ?? "");
+    if (match) return normalizeVersion(match[1]);
+  }
+  throw new KbobLayoutError('The file declares no version (no "Version x.y" above the header row).');
 }
 
 // Legacy keeps the UUID's case as KBOB wrote it: IfcLCA keys its cache on it.

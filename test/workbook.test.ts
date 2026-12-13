@@ -1,21 +1,16 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
-import { V9 } from "./fixtures";
+import { mutateV9, V9 } from "./fixtures";
 import { KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber } from "@/lib/kbob/workbook";
 
-/** Load V9.0, change the material sheet, write it back to bytes. */
-function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
-  const wb = XLSX.read(V9, { type: "buffer" });
-  const name = wb.SheetNames.find((n) => n.startsWith("Baumaterialien"))!;
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, blankrows: false });
-  change(rows);
-  wb.Sheets[name] = XLSX.utils.aoa_to_sheet(rows);
-  return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
-}
-
 describe("parseKbobWorkbook on the published V9.0 file", () => {
-  const { materials, legacy, warnings } = parseKbobWorkbook(new Uint8Array(V9));
+  const { version, materials, legacy, warnings } = parseKbobWorkbook(new Uint8Array(V9));
   const byKbobId = new Map(materials.map((m) => [m.kbobId, m]));
+
+  it("reads the version the file declares", () => {
+    expect(version).toBe("9.0");
+    expect(parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = "KBOB / ecobau / IPB  2009/1:2022, Version 6"))).version).toBe("6.0");
+  });
 
   it("reads every material row once", () => {
     expect(materials).toHaveLength(352);
@@ -102,6 +97,17 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
       rows[header + 5][10] = "MJ";
     });
     expect(() => parseKbobWorkbook(changed)).toThrow(/row \+5 column 11 is "MJ"/);
+  });
+
+  it("fails when the file does not declare its version", () => {
+    expect(() => parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = "KBOB/ecobau-Liste 2022")))).toThrow(/declares no version/);
+  });
+
+  it("fails when a material's ID does not belong to the group heading above it", () => {
+    const noMasonryHeading = mutateV9((rows) => {
+      rows.splice(rows.findIndex((r) => String(r[0]) === "02" && !r[1]), 1);
+    });
+    expect(() => parseKbobWorkbook(noMasonryHeading)).toThrow(/02\.001 .* under group 01/);
   });
 
   it("fails without the material sheet", () => {

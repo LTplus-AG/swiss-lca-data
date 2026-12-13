@@ -1,10 +1,10 @@
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { PAGE, V802_URL, V9, V9_REUPLOAD, V9_URL } from "./fixtures";
+import { PAGE, V802_URL, V9, V9_AS_802, V9_REUPLOAD, V9_URL } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else. */
@@ -80,11 +80,19 @@ describe("KBOB update path", () => {
   it("reminds about a pending backfill on the daily check, not only the newest file", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
-    const { pipeline, events } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { pipeline, events } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record } = await pipeline.ingestVersion("8.02");
 
     expect((await pipeline.check()).status).toBe("up-to-date");
     expect(events.filter((e) => e.kind === "pending").map((e) => e.kind === "pending" && e.record.id)).toEqual([record.id, record.id]);
+  });
+
+  it("refuses a file whose declared version is not the label KBOB links it under, before storing anything", async () => {
+    const { pipeline, events, dir } = setup({ [V802_URL]: V9 });
+    await expect(pipeline.ingestVersion("8.02")).rejects.toThrow(/declares version 9\.0.*listed as 8\.02/);
+    expect((await pipeline.getState()).versions).toEqual([]);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(events.map((e) => e.kind)).toEqual(["failed"]);
   });
 
   it("still reminds about pending records when the newest file is broken", async () => {
@@ -150,7 +158,7 @@ describe("KBOB update path", () => {
 
   it("never serves a rejected record; after a racing reject it serves the newest approved one", async () => {
     await ctx.pipeline.check();
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record: older } = await pipeline.ingestVersion("8.02");
     await pipeline.approve(older.id);
     const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
@@ -180,7 +188,7 @@ describe("KBOB update path", () => {
   it("only unpublishes an approved, non-current record by id, not by label", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record } = await pipeline.ingestVersion("8.02");
     await pipeline.approve(record.id, { current: false });
 
@@ -190,7 +198,7 @@ describe("KBOB update path", () => {
 
   it("keeps current on the newer release when Slack approves it and then an older backfill", async () => {
     await ctx.pipeline.check(); // 9.0 pending
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record: backfill } = await pipeline.ingestVersion("8.02");
     const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
 
@@ -203,7 +211,7 @@ describe("KBOB update path", () => {
   it("approves a backfill from Slack without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record } = await pipeline.ingestVersion("8.02");
 
     const result = await pipeline.approve(record.id, { onlyPending: true, current: "unless-older" });
@@ -216,7 +224,7 @@ describe("KBOB update path", () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
     // V9.0 bytes stand in for V8.02: only the version bookkeeping matters here.
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
 
     await pipeline.ingestVersion("8.02");
     await pipeline.approve("8.02", { current: false });
@@ -255,12 +263,30 @@ describe("KBOB update path", () => {
     expect(await store.tryLock()).not.toBeNull(); // released after the decision
   });
 
-  it("never lets a concurrent check overwrite a stored record or its decision", async () => {
+  it("never lets a concurrent check overwrite a stored record, its decision or its dataset", async () => {
+    // B downloads the same file first but stalls before writing; A stores it and it gets approved.
+    let reached!: () => void;
+    let release!: () => void;
+    const atWrite = new Promise<void>((r) => (reached = r));
+    const resume = new Promise<void>((r) => (release = r));
+    const base = fileStore(ctx.dir);
+    const stalled = createKbobPipeline({
+      store: { ...base, putDataset: async (...args) => (reached(), await resume, base.putDataset(...args)) },
+      fetch: fakeFetch({}),
+      notify: async () => {},
+      now: () => new Date("2026-12-13T09:05:00Z"),
+    });
+    const b = stalled.check();
+    await atWrite;
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id);
-    const store = fileStore(ctx.dir);
-    expect(await store.addRecord({ ...record, status: "pending" })).toBe(false);
-    expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
+    release();
+
+    expect((await b).status).toBe("up-to-date");
+    const state = await ctx.pipeline.getState();
+    expect(state.versions).toHaveLength(1);
+    expect(state.current).toEqual({ ...record, status: "approved" });
+    expect((await ctx.pipeline.getDataset())!.ingestedAt).toBe(record.ingestedAt);
   });
 
   it("leaves a Slack approval whose write failed pending, so the same button can retry", async () => {

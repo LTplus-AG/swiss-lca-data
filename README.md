@@ -90,8 +90,8 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 All of it lives in `app/lib/kbob/` behind `kbob()` (`app/lib/kbob/index.ts`); the API routes only call it.
 
 1. **Check** (daily Vercel cron, `GET /api/cron/kbob`): reads the KBOB download page, downloads the newest xlsx and hashes it.
-2. **Parse and validate**: the header block must match the known KBOB layout, and there must be at least 200 materials, or the import fails. Smaller problems become warnings stored with the dataset.
-3. **Store** as *pending* under `kbob/v1/<version>-<sha256 prefix>/` in Blob. Nothing is served yet.
+2. **Parse and validate**: the header block must match the known KBOB layout, the version the file declares must match its label on the KBOB page, every material ID must match its group heading, and there must be at least 200 materials, or the import fails. Smaller problems become warnings stored with the dataset.
+3. **Store** as *pending* under `kbob/v1/<version>-<sha256 prefix>/<ingest id>/` in Blob. Nothing is served yet.
 4. **Approve or reject** in Slack or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
 A file KBOB replaces under the same label becomes a separate pending record. Slack buttons only act on pending records and never move current backwards. A label in approve or reject means its pending record; unpublishing an approved record takes its record id (`9.0-9ae2dfecbbc1`). Reads fail until a version is approved, so clients never cache an empty list. Blob URLs, pending ones included, are public but unlisted; the API serves only approved records.
