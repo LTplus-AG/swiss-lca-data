@@ -1,9 +1,9 @@
 import { readdirSync, writeFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createKbobPipeline, fileStore, UnknownVersionError } from "@/lib/kbob";
+import { createKbobPipeline, fileStore, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { fakeFetch, PAGE, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
+import { fakeFetch, PAGE, redirectTo, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
@@ -17,6 +17,8 @@ describe("KBOB update path", () => {
   beforeEach(() => {
     ctx = setup();
   });
+  /** A pipeline on ctx's store while KBOB serves `file` as 9.0. */
+  const setupServing = async (file: Uint8Array) => setup({ [V9_URL]: file }, ctx.dir).pipeline;
 
   it("stores a new release as pending, serves nothing until approved, then serves it", async () => {
     const result = await ctx.pipeline.check();
@@ -193,6 +195,52 @@ describe("KBOB update path", () => {
     const result = await later.pipeline.approve(first.id, { onlyPending: true, current: "unless-older" });
     expect(result.current).toBe(false);
     expect((await later.pipeline.getState()).current?.id).toBe(second.id);
+  });
+
+  it("does not let Slack make a delayed download of a replaced file current", async () => {
+    // KBOB now serves the replacement. The original's download started earlier but finished later.
+    const { record: replacement } = await (await setupServing(V9_REUPLOAD)).check();
+    const delayed = setup({}, ctx.dir, "2026-12-13T09:05:00Z");
+    const { record: original } = await delayed.pipeline.check();
+    const now = await setupServing(V9_REUPLOAD);
+    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+
+    expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
+      "KBOB 9.0 approved by ana. KBOB now serves a different file under 9.0, so current is unchanged.",
+    );
+    expect((await now.getState()).current?.id).toBe(replacement.id);
+  });
+
+  it("lets Slack make the file KBOB serves now current, even when it was ingested before the one it replaces", async () => {
+    const { record: replacement } = await (await setupServing(V9_REUPLOAD)).check();
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = await setupServing(V9_REUPLOAD);
+    await now.approve(original.id);
+
+    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    expect((await now.getState()).current?.id).toBe(replacement.id);
+  });
+
+  it("tells Slack about a same-label file that a concurrent check stored first", async () => {
+    // A downloads the original and stalls before writing; B stores the replacement meanwhile.
+    let reached!: () => void;
+    let release!: () => void;
+    const atWrite = new Promise<void>((r) => (reached = r));
+    const resume = new Promise<void>((r) => (release = r));
+    const base = fileStore(ctx.dir);
+    const events: KbobEvent[] = [];
+    const stalled = createKbobPipeline({
+      store: { ...base, putDataset: async (...args) => (reached(), await resume, base.putDataset(...args)) },
+      fetch: fakeFetch(),
+      notify: async (e) => void events.push(e),
+    });
+    const a = stalled.check();
+    await atWrite;
+    await (await setupServing(V9_REUPLOAD)).check();
+    release();
+
+    expect((await a).status).toBe("source-changed");
+    expect(events.at(-1)).toMatchObject({ kind: "pending", replacesSameLabel: true });
   });
 
   it("only unpublishes an approved, non-current record by id, not by label", async () => {
@@ -380,5 +428,46 @@ describe("KBOB update path", () => {
     await expect(ctx.pipeline.approve("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
     await expect(ctx.pipeline.reject("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
     expect(ctx.events.filter((e) => e.kind === "failed")).toEqual([]); // a typo is not a pipeline failure
+  });
+});
+
+describe("KBOB downloads", () => {
+  const listing = (href: string) =>
+    `<a href="${href}" aria-label="Download Ökobilanzdaten im Baubereich (Version 9.0) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
+
+  it("refuses a file link outside https://www.kbob.admin.ch and never requests it", async () => {
+    for (const href of [
+      "https://evil.example/V9.0.xlsx",
+      "http://www.kbob.admin.ch/V9.0.xlsx",
+      "https://www.kbob.admin.ch.evil.example/V9.0.xlsx",
+      "https://www.kbob.admin.ch:8443/V9.0.xlsx",
+    ]) {
+      const ctx = setup({ [KBOB_PAGE_URL]: listing(href), [href]: V9 });
+      await expect(ctx.pipeline.check()).rejects.toThrow(/Refusing/);
+      expect(ctx.requested).toEqual([KBOB_PAGE_URL]);
+      expect(ctx.events.at(-1)).toMatchObject({ kind: "failed" });
+      expect((await ctx.pipeline.getState()).versions).toEqual([]);
+    }
+  });
+
+  it("refuses a redirect off https://www.kbob.admin.ch and never follows it", async () => {
+    for (const target of ["https://evil.example/V9.0.xlsx", "http://www.kbob.admin.ch/V9.0.xlsx"]) {
+      const ctx = setup({ [V9_URL]: redirectTo(target), [target]: V9 });
+      await expect(ctx.pipeline.check()).rejects.toThrow(/Refusing/);
+      expect(ctx.requested).toEqual([KBOB_PAGE_URL, V9_URL]);
+      expect((await ctx.pipeline.getState()).versions).toEqual([]);
+    }
+  });
+
+  it("follows a redirect within KBOB's site", async () => {
+    const moved = "https://www.kbob.admin.ch/dam/moved/V9.0.xlsx";
+    const ctx = setup({ [V9_URL]: redirectTo("/dam/moved/V9.0.xlsx"), [moved]: V9 });
+    expect((await ctx.pipeline.check()).record).toMatchObject({ status: "pending", sourceUrl: V9_URL });
+    expect(ctx.requested).toEqual([KBOB_PAGE_URL, V9_URL, moved]);
+  });
+
+  it("gives up on a redirect loop", async () => {
+    const ctx = setup({ [V9_URL]: redirectTo(V9_URL) });
+    await expect(ctx.pipeline.check()).rejects.toThrow(/redirects/);
   });
 });

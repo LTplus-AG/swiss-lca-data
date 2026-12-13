@@ -49,6 +49,9 @@ const STATUS_WHEN_KNOWN: Record<VersionStatus, CheckResult["status"]> = {
 /** Below this many materials a file is treated as broken, not as a new release. */
 const MIN_MATERIALS = 200;
 const USER_AGENT = "lcadata.ch KBOB sync (+https://www.lcadata.ch)";
+/** The page and every file and redirect must stay on KBOB's own site, over HTTPS. */
+const KBOB_ORIGIN = new URL(KBOB_PAGE_URL).origin;
+const MAX_REDIRECTS = 5;
 
 export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 
@@ -68,9 +71,30 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   async function get(url: string) {
     // A stalled download must fail (and reach Slack) before the 60 s function limit.
-    const res = await http(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`GET ${url} returned ${res.status}`);
-    return res;
+    const signal = AbortSignal.timeout(20_000);
+    // Redirects are followed by hand, so each hop is checked before it is requested.
+    for (let hops = 0, target = url; ; hops++) {
+      if (new URL(target).origin !== KBOB_ORIGIN) throw new Error(`Refusing ${target}: KBOB files must come from ${KBOB_ORIGIN}.`);
+      const res = await http(target, { headers: { "User-Agent": USER_AGENT }, redirect: "manual", signal });
+      const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (!location) {
+        if (!res.ok) throw new Error(`GET ${target} returned ${res.status}`);
+        return res;
+      }
+      if (hops === MAX_REDIRECTS) throw new Error(`GET ${url} took more than ${MAX_REDIRECTS} redirects.`);
+      target = new URL(location, target).toString();
+    }
+  }
+
+  async function download(url: string) {
+    const bytes = new Uint8Array(await (await get(url)).arrayBuffer());
+    return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  }
+
+  /** The hash of the file KBOB lists under a label right now, or null if it lists none. */
+  async function servedSha256(version: string): Promise<string | null> {
+    const publication = (await listPublications()).find((p) => p.version === version);
+    return publication && (await download(publication.url)).sha256;
   }
 
   async function listPublications(): Promise<Publication[]> {
@@ -109,8 +133,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   /** Download, then parse, validate and store as pending, unless this exact file is known. */
   async function ingest(publication: Publication): Promise<CheckResult & { warnings: string[] }> {
-    const bytes = new Uint8Array(await (await get(publication.url)).arrayBuffer());
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const { bytes, sha256 } = await download(publication.url);
     const id = recordId(publication.version, sha256);
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
@@ -159,7 +182,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       const latest = await getState();
       return { ...knownResult(latest, latest.versions.find((v) => v.id === id)!), warnings: [] };
     }
-    const replacesSameLabel = await notifyPending(state, record, warnings);
+    // Read again: a concurrent check may have stored another file under this label meanwhile.
+    const replacesSameLabel = await notifyPending(await getState(), record, warnings);
     return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings };
   }
 
@@ -264,24 +288,32 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * Publish a stored version. By default it also becomes current, which is
      * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
-     * `"unless-older"` makes it current only if it is not older than the current
-     * record: a lower label, or the same label ingested earlier (Slack buttons,
-     * so neither a backfill nor a superseded re-upload replaces current).
+     * `"unless-older"` (Slack buttons) makes it current only if its label is not
+     * older than current's, so a backfill never replaces current. When another
+     * record shares the label, it must also be the file KBOB serves now:
+     * `superseded` says it is not, and it is published without becoming current.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
         const record = { ...found, status: "approved" as const };
-        const makeCurrent =
-          options.current === "unless-older"
-            ? !state.current || compareRecords(found, state.current) >= 0
-            : options.current !== false;
+        let makeCurrent = options.current !== false;
+        let superseded = false;
+        if (options.current === "unless-older") {
+          makeCurrent = !state.current || compareVersions(found.version, state.current.version) >= 0;
+          // Ingest order says nothing about which of two files under one label is KBOB's latest:
+          // a slow download finishes last. Ask KBOB.
+          if (makeCurrent && state.versions.some((v) => v.version === found.version && v.id !== found.id)) {
+            superseded = (await servedSha256(found.version)) !== found.sha256;
+            makeCurrent = !superseded;
+          }
+        }
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
         const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });
-        return { record, current };
+        return { record, current, superseded };
       }),
 
     reject: (ref: string, options: { onlyPending?: boolean } = {}) =>

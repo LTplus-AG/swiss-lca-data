@@ -29,14 +29,28 @@ export function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
 /** V9.0 with another title in P1, the cell where every release declares its version. */
 export const withTitle = (title: string) => mutateV9((rows) => void (rows[0][15] = title));
 
-/** A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else. */
-export function fakeFetch(files: Record<string, Uint8Array | string> = {}) {
-  const served: Record<string, Uint8Array | string> = { [KBOB_PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
-  return (async (input: RequestInfo | URL) => {
-    const body = served[String(input)];
-    return body === undefined ? new Response("not found", { status: 404 }) : new Response(body);
-  }) as typeof fetch;
+type Served = Uint8Array | string | (() => Response);
+
+/**
+ * A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else.
+ * A function value answers with its own Response (e.g. a redirect). Every URL requested lands in `requested`.
+ */
+export function fakeFetch(files: Record<string, Served> = {}, requested: string[] = []) {
+  const served: Record<string, Served> = { [KBOB_PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
+  const fake = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    requested.push(url);
+    const body = served[url];
+    const res = typeof body === "function" ? body() : new Response(body ?? "not found", { status: body ? 200 : 404 });
+    const location = res.headers.get("location");
+    // Like real fetch: follow redirects unless the caller asked to see them.
+    return location && init?.redirect !== "manual" ? fake(new URL(location, url).toString(), init) : res;
+  };
+  return fake as typeof fetch;
 }
+
+/** A redirect answer for `fakeFetch`. */
+export const redirectTo = (location: string) => () => new Response(null, { status: 302, headers: { location } });
 
 /** A Slack request signature (v0 HMAC) over timestamp and body. */
 export function sign(secret: string, timestamp: string, body: string) {
@@ -45,16 +59,17 @@ export function sign(secret: string, timestamp: string, body: string) {
 
 /** A pipeline over a store directory; pass `dir` to simulate a later run on the same store. */
 export function setup(
-  files: Record<string, Uint8Array | string> = {},
+  files: Record<string, Served> = {},
   dir = mkdtempSync(path.join(tmpdir(), "kbob-store-")),
   at = "2026-12-13T09:00:00Z",
 ) {
   const events: KbobEvent[] = [];
+  const requested: string[] = [];
   const pipeline = createKbobPipeline({
     store: fileStore(dir),
-    fetch: fakeFetch(files),
+    fetch: fakeFetch(files, requested),
     notify: async (e) => void events.push(e),
     now: () => new Date(at),
   });
-  return { pipeline, events, dir };
+  return { pipeline, events, dir, requested };
 }

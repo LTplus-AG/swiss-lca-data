@@ -147,8 +147,12 @@ export async function decideFromSlack(
 
 async function decide(pipeline: KbobPipeline, ref: string, approve: boolean, who: string): Promise<SlackReply> {
   if (approve) {
-    const { record, current } = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
-    const note = current ? "It is now current." : "Published as an older version; current is unchanged.";
+    const { record, current, superseded } = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
+    const note = superseded
+      ? `KBOB now serves a different file under ${record.version}, so current is unchanged.`
+      : current
+        ? "It is now current."
+        : "Published as an older version; current is unchanged.";
     return { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${note}` };
   }
   const record = await pipeline.reject(ref, { onlyPending: true });
