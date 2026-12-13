@@ -220,10 +220,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
   async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
     try {
-      // Bounded below the store's own 15 s: the check runs in the route's 60 s, after download and parse.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<null>((resolve) => (timer = setTimeout(resolve, 10_000, null)));
-      const before = await Promise.race([store.getDataset(current), timeout]).finally(() => clearTimeout(timer));
+      const before = await store.getDataset(current); // vercelStore caps reads at 10 s, inside the route's 60 s
       return before && compareMaterials(current.id, before.materials, materials);
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);

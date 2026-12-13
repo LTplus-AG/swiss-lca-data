@@ -161,7 +161,7 @@ export function vercelStore(): KbobStore {
   const cache = new Map<string, Promise<unknown>>();
   const fetchJson = <T>(url: string): Promise<T | null> => {
     if (!cache.has(url)) {
-      const pending = fetch(url, { signal: AbortSignal.timeout(15_000) }).then(async (res) => {
+      const pending = fetch(url, { signal: AbortSignal.timeout(10_000) }).then(async (res) => {
         if (res.status === 404) return null;
         if (!res.ok) throw new Error(`Blob fetch ${url} failed: ${res.status}`);
         return res.json();
