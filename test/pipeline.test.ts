@@ -65,10 +65,10 @@ describe("KBOB update path", () => {
    * After ingestReplacementThenOriginal, the original is approved first while nothing is current (as the approval job
    * would, unless `originalOptions` says otherwise), then the replacement as the job would.
    */
-  const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = { onlyPending: true, current: "unless-older" }) => {
+  const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = job) => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(original.id, originalOptions);
-    const replacementApproval = await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    const replacementApproval = await now.approve(replacement.id, job);
     return { now, original, replacement, replacementApproval };
   };
 
@@ -220,7 +220,7 @@ describe("KBOB update path", () => {
     const { record: second } = await later.pipeline.check();
     await later.pipeline.approve("9.0"); // picks the newer pending upload
 
-    const result = await later.pipeline.approve(first.id, { onlyPending: true, current: "unless-older" });
+    const result = await later.pipeline.approve(first.id, job);
     expect(result.current).toBe(false);
     expect((await later.pipeline.getState()).current?.id).toBe(second.id);
   });
@@ -231,7 +231,7 @@ describe("KBOB update path", () => {
     const delayed = setup({}, ctx.dir, "2026-12-13T09:05:00Z");
     const { record: original } = await delayed.pipeline.check();
     const now = setupServing(V9_REUPLOAD);
-    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(replacement.id, job);
 
     expect(await now.approve(original.id, job)).toMatchObject({ current: false, superseded: true, replaced: true });
     expect((await now.getState()).current?.id).toBe(replacement.id);
@@ -241,17 +241,17 @@ describe("KBOB update path", () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(original.id);
 
-    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    expect((await now.approve(replacement.id, job)).current).toBe(true);
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
   it("keeps a superseded file out of label reads once current moves to another label", async () => {
     const now = setupServing(V9_REUPLOAD); // KBOB serves the replacement
     const { record: replacement } = await now.check(); // 09:00
-    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(replacement.id, job);
     // The original arrives later (a delayed listing) and is approved from the job as superseded.
     const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ superseded: true });
+    expect(await now.approve(original.id, job)).toMatchObject({ superseded: true });
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
@@ -311,7 +311,7 @@ describe("KBOB update path", () => {
   it("does not let the approval job make a replaced file current over an approved file KBOB serves", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
-    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect(await now.approve(original.id, job)).toMatchObject({ current: false, superseded: true });
     expect((await now.getState()).current).toBeNull();
 
     const other = await moveCurrentTo802();
@@ -420,7 +420,7 @@ describe("KBOB update path", () => {
     clock = "2026-12-13T09:05:00Z";
     release();
     const { record: original } = await pending;
-    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(original.id, job);
 
     // Current moves to another label; a request for 9.0 must still get KBOB's 9.0.
     const other = await moveCurrentTo802();
@@ -432,7 +432,7 @@ describe("KBOB update path", () => {
     await setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
     const now = setupServing(V9_REUPLOAD);
 
-    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: true });
+    expect(await now.approve(original.id, job)).toMatchObject({ current: true, superseded: true });
     expect((await now.getState()).current?.id).toBe(original.id);
   });
 
@@ -441,7 +441,7 @@ describe("KBOB update path", () => {
     const { record } = await setupServing(V9_REUPLOAD).check();
     const down = setupDown();
 
-    const error = await down.approve(record.id, { onlyPending: true, current: "unless-older" }).catch((e) => e);
+    const error = await down.approve(record.id, job).catch((e) => e);
     expect(error).toBeInstanceOf(KbobUnreachableError);
     expect(error.message).toMatch(/^could not check which file KBOB serves under 9\.0 \(GET .* returned 503\)\. Try again\.$/);
     expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
@@ -452,7 +452,7 @@ describe("KBOB update path", () => {
     const { record } = await setupServing(V9_REUPLOAD).check();
     const redesigned = setup({ [KBOB_PAGE_URL]: "<html>new layout</html>" }, ctx.dir).pipeline;
 
-    const error = await redesigned.approve(record.id, { onlyPending: true, current: "unless-older" }).catch((e) => e);
+    const error = await redesigned.approve(record.id, job).catch((e) => e);
     expect(error.message).toMatch(/No KBOB xlsx links/);
     expect(error).not.toBeInstanceOf(KbobUnreachableError);
   });
@@ -461,7 +461,7 @@ describe("KBOB update path", () => {
     const { original } = await ingestReplacementThenOriginal();
     const down = setupDown();
 
-    await expect(down.approve(original.id, { onlyPending: true, current: "unless-older" })).rejects.toBeInstanceOf(KbobUnreachableError);
+    await expect(down.approve(original.id, job)).rejects.toBeInstanceOf(KbobUnreachableError);
     const state = await down.getState();
     expect(state.current).toBeNull();
     expect(state.versions.find((v) => v.id === original.id)?.status).toBe("pending");
@@ -531,8 +531,8 @@ describe("KBOB update path", () => {
     const { record: backfill } = await pipeline.ingestVersion("8.02");
     const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
 
-    await pipeline.approve(nine.id, { onlyPending: true, current: "unless-older" });
-    const result = await pipeline.approve(backfill.id, { onlyPending: true, current: "unless-older" });
+    await pipeline.approve(nine.id, job);
+    const result = await pipeline.approve(backfill.id, job);
     expect(result.current).toBe(false);
     expect((await pipeline.getState()).current?.id).toBe(nine.id);
   });
@@ -564,7 +564,7 @@ describe("KBOB update path", () => {
     const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record } = await pipeline.ingestVersion("8.02");
 
-    const result = await pipeline.approve(record.id, { onlyPending: true, current: "unless-older" });
+    const result = await pipeline.approve(record.id, job);
     expect(result.current).toBe(false);
     expect((await pipeline.getState()).current?.version).toBe("9.0");
     expect((await pipeline.getDataset("8.02"))!.source.version).toBe("8.02");
@@ -647,7 +647,7 @@ describe("KBOB update path", () => {
       fetch: fakeFetch(),
       notify: async () => {},
     });
-    const jobApprove = () => flaky.approve(record.id, { onlyPending: true, current: "unless-older" });
+    const jobApprove = () => flaky.approve(record.id, job);
     await expect(jobApprove()).rejects.toThrow(/KV write/);
     expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
     expect((await ctx.pipeline.getState()).current).toBeNull();

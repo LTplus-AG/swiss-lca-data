@@ -325,20 +325,20 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * Publish a stored version. By default it also becomes current, which is
      * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
-     * `"unless-older"` (the GitHub approval job) makes it current only if its label is not
+     * `"unless-older"` makes it current only if its label is not
      * older than current's, so a backfill never replaces current.
      *
      * Which file answers for a label (label reads, after current moves on):
-     * - The GitHub job, when another record shares the label, asks KBOB. The file KBOB serves takes the label
+     * - `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
      *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
      *   becomes current only if nothing is current and no other approved file holds the label.
-     * - Otherwise (an admin approve, which never asks KBOB, or a label KBOB no longer lists), a record
-     *   takes its label if an admin makes it current or no other approved file holds the label, and
-     *   is `superseded` otherwise. The GitHub job makes it current only if its label is not older than
+     * - Otherwise (other modes, which never ask KBOB, or a label KBOB no longer lists), a record
+     *   takes its label if it is made current without "unless-older" or no other approved file holds the label, and
+     *   is `superseded` otherwise. `"unless-older"` makes it current only if its label is not older than
      *   current's and no other approved file holds the label. A current record keeps what it had.
      *   To move a held label without asking KBOB, make the right file current, then current again
      *   what should be current.
-     * `onlyPending` refuses anything not waiting for approval (the GitHub approval job).
+     * `onlyPending` refuses anything not waiting for approval.
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
@@ -347,13 +347,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
-        // The GitHub job waits for KBOB when the label is shared; an admin approve never asks.
+        // "unless-older" waits for KBOB when the label is shared; other modes never ask.
         const askKbob = unlessOlder && sameLabel.length > 0;
         const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
         const replaced = served !== null && served !== found.sha256;
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
-        // Unless KBOB serves this file, a held label blocks the GitHub job. A file KBOB replaced becomes current only with nothing current and a free label.
+        // Unless KBOB serves this file, a held label blocks "unless-older". A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
           ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
           : options.current !== false;
