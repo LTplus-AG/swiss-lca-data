@@ -116,8 +116,10 @@ describe("approve-version as the GitHub approval job calls it", () => {
 
   it("does not let a stale reject run unpublish an approved backfill", async () => {
     const { pipeline } = setup({ [V9_URL]: V9_REUPLOAD }, storeDir);
-    const { record } = await pipeline.check();
-    if (record.status === "pending") await pipeline.approve(record.id, { current: false });
+    const { record: found } = await pipeline.check();
+    // The test above may have approved it already.
+    const record = found.status === "pending" ? (await pipeline.approve(found.id, { current: false })).record : found;
+    expect(record).toMatchObject({ status: "approved", superseded: true });
 
     expect(await approve({ action: "reject", version: record.id, onlyPending: true })).toMatchObject({ status: 409 });
     expect((await pipeline.getState()).versions.find((v) => v.id === record.id)?.status).toBe("approved");

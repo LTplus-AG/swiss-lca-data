@@ -25,8 +25,9 @@ error() {
 # The token goes to curl on stdin, so it never shows in the process list.
 call() {
   local body status token=${3//\\/\\\\}
+  token=${token//\"/\\\"}
   body=$(mktemp)
-  status=$(printf 'header = "Authorization: Bearer %s"\n' "${token//\"/\\\"}" |
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
     curl -sS -K - -o "$body" -w '%{http_code}' --max-time 90 -X "$1" "$api$2" \
       -H "Content-Type: application/json" ${4:+--data "$4"}) || { rm -f "$body"; return 1; }
   cat "$body"
