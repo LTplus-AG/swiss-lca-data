@@ -143,14 +143,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (byId) return accept(byId) ? byId : null;
     const label = normalizeVersion(ref);
     const candidates = state.versions.filter((v) => v.version === label && accept(v));
-    const newest = (vs: VersionRecord[]) => vs.sort((a, b) => b.ingestedAt.localeCompare(a.ingestedAt))[0];
-    // A file KBOB no longer serves under its label only answers for the label when nothing else does.
-    return (
-      candidates.find((v) => v.id === state.current?.id) ??
-      newest(candidates.filter((v) => !v.superseded)) ??
-      newest(candidates) ??
-      null
-    );
+    return candidates.find((v) => v.id === state.current?.id) ?? candidates.sort(compareRecords).at(-1) ?? null;
   }
 
   function knownResult(state: KbobState, known: VersionRecord): CheckResult {
@@ -333,7 +326,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const askKbob = unlessOlder && state.current !== null && notOlder && sameLabel.length > 0;
         const served = askKbob && (await servedSha256(found.version)) === found.sha256;
         const superseded = askKbob && !served;
-        const record: VersionRecord = { ...found, status: "approved", ...(superseded && { superseded: true as const }) };
+        // Each approval decides superseded afresh: an admin may approve a file KBOB serves again.
+        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || undefined };
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
@@ -406,9 +400,12 @@ async function reach<T>(url: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Records ordered by label, then by ingest time within a label. */
+/**
+ * Records ordered by label, then by ingest time within a label. A file KBOB no longer serves
+ * under its label (superseded) ranks below the others: it answers only when nothing else does.
+ */
 function compareRecords(a: VersionRecord, b: VersionRecord) {
-  return compareVersions(a.version, b.version) || a.ingestedAt.localeCompare(b.ingestedAt);
+  return compareVersions(a.version, b.version) || Number(!a.superseded) - Number(!b.superseded) || a.ingestedAt.localeCompare(b.ingestedAt);
 }
 
 export class UnknownVersionError extends Error {

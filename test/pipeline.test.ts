@@ -275,6 +275,31 @@ describe("KBOB update path", () => {
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
+  it("falls back to KBOB's file, not a superseded one, when the current pointer is broken", async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: "9.0-gone" }));
+    expect((await now.getState()).current?.id).toBe(replacement.id);
+  });
+
+  it("clears superseded when an admin approves the file again", async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    // KBOB went back to the original, and an admin says so.
+    const { record } = await setup({}, ctx.dir).pipeline.approve(original.id, { current: true });
+    expect(record.superseded).toBeUndefined();
+
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(original.sha256);
+  });
+
   it("serves KBOB's replacement for its label after a slow download of the original finishes last", async () => {
     // The original's download starts at 08:59, before KBOB swaps the file, and finishes at 09:05.
     let clock = "2026-12-13T08:59:00Z";

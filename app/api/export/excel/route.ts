@@ -53,7 +53,8 @@ export async function POST(request: Request) {
         }.xlsx"`,
       },
     });
-  } catch {
+  } catch (error) {
+    console.error("[export] Excel generation failed", error);
     return Response.json(
       { error: "Failed to generate Excel file" },
       { status: 500 }
