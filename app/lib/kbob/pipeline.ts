@@ -220,7 +220,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
   async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
     try {
-      const before = await store.getDataset(current); // vercelStore caps reads at 10 s, inside the route's 60 s
+      const before = await store.getDataset(current); // vercelStore caps this read at 10 s
       return before && compareMaterials(current.id, before.materials, materials);
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);
@@ -300,7 +300,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     /**
      * Daily check: store the newest KBOB file as pending, unless it is already known. When that file
      * is decided, the newest pending record of a label with nothing approved (a backfill) is offered
-     * instead. A pending file under an approved label is a replaced one, and is not offered.
+     * instead. A pending file under an approved label is offered only while it is KBOB's newest file:
+     * ingest order cannot tell a replacement from a replaced file. After that, an admin approves it.
      */
     check: () =>
       reportFailure("check", async (): Promise<CheckResult> => {

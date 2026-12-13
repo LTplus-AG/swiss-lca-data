@@ -117,7 +117,7 @@ Setup, once:
 - Environment `kbob-approval`: add the required reviewers, allow only the `main` branch, and add the environment secret `KBOB_ADMIN_KEY`, one of the `ADMIN_API_KEYS` values. Only approved jobs can read it.
 - Optional repository variable `KBOB_API_URL` to point the workflow elsewhere (default `https://www.lcadata.ch`).
 
-`.github/workflows/kbob-e2e.yml` runs the unit tests and tests all of this on every pull request that touches `app/lib`, `app/api`, the middleware or the tests: it builds the app, starts it with a throwaway file store, and runs `scripts/kbob-e2e.sh` against the live KBOB site through the same script.
+`.github/workflows/kbob-e2e.yml` runs the unit tests and tests all of this on every pull request that touches the app's lib or API code, the KBOB scripts and workflows, or the tests: it builds the app, starts it with a throwaway file store, and runs `scripts/kbob-e2e.sh` against the live KBOB site through the same script.
 
 The same commands run locally against a directory store:
 
