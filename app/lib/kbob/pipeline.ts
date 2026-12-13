@@ -53,7 +53,7 @@ const USER_AGENT = "lcadata.ch KBOB sync (+https://www.lcadata.ch)";
 const KBOB_ORIGIN = new URL(KBOB_PAGE_URL).origin;
 const MAX_REDIRECTS = 5;
 /** Statuses worth retrying later. */
-const TRANSIENT_STATUS = /^(5\d\d|408|429)$/;
+const transient = (status: number) => status >= 500 || status === 408 || status === 429;
 
 export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 
@@ -86,7 +86,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       await res.body?.cancel().catch(() => {}); // frees the connection
       if (!location) {
         const message = `GET ${target} returned ${res.status}`;
-        throw TRANSIENT_STATUS.test(String(res.status)) ? new KbobUnreachableError(message) : new Error(message);
+        throw transient(res.status) ? new KbobUnreachableError(message) : new Error(message);
       }
       if (hops === MAX_REDIRECTS) throw new Error(`GET ${url} took more than ${MAX_REDIRECTS} redirects.`);
       target = new URL(location, target).toString();

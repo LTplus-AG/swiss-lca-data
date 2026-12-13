@@ -313,16 +313,15 @@ describe("KBOB update path", () => {
 
   it("treats a permanent answer from KBOB (404) or a fault of ours as an error, not as 'unreachable'", async () => {
     const gone = setup({ [V9_URL]: () => new Response("gone", { status: 404 }) });
-    await expect(gone.pipeline.check()).rejects.toThrow(/returned 404/);
-    await expect(gone.pipeline.check()).rejects.not.toBeInstanceOf(KbobUnreachableError);
-    const broken = createKbobPipeline({
-      store: fileStore(ctx.dir),
-      fetch: (async () => {
+    const error = await gone.pipeline.check().catch((e) => e);
+    expect(error.message).toMatch(/returned 404/);
+    expect(error).not.toBeInstanceOf(KbobUnreachableError);
+    const broken = setup({
+      [KBOB_PAGE_URL]: () => {
         throw new RangeError("our bug");
-      }) as typeof fetch,
-      notify: async () => {},
+      },
     });
-    await expect(broken.check()).rejects.toBeInstanceOf(RangeError);
+    await expect(broken.pipeline.check()).rejects.toBeInstanceOf(RangeError);
   });
 
   it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {
