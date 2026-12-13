@@ -909,10 +909,7 @@ fetch('${fullUrl}', {
       const fullUrl = `${window.location.origin}${url}${queryParams ? `?${queryParams}` : ""
         }`;
 
-      const response = await fetch(fullUrl, {
-        method: selectedEndpoint.method,
-        headers: { "Content-Type": "application/json" },
-      });
+      const response = await fetch(fullUrl, { method: selectedEndpoint.method });
 
       const data = await response.json();
       setResponse(JSON.stringify(data, null, 2));

@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { hasAdminKey, hasApiKey, presentedKeys } from "./app/lib/auth";
+import { validKey } from "./app/lib/auth";
 import { rateLimiter } from "./app/middleware/rateLimit";
 
-// These authenticate in the route: the Vercel cron (CRON_SECRET) and Slack
-// (request signature). A blanket API-key check here used to answer 403 to
-// both, which is why the daily KBOB check never ran.
-const SELF_AUTHENTICATED = ["/api/cron/", "/api/slack/interactive"];
-// Stateless xlsx export for the site's own pages; it reads and writes nothing.
-const PUBLIC_POST = ["/api/export/excel"];
+// Non-GET routes that skip the key check here and decide in the route.
+const NO_KEY_CHECK = [
+  "/api/slack/interactive", // Slack request signature
+  "/api/export/excel", // stateless xlsx export for the site's own pages; stores nothing
+];
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -25,8 +24,8 @@ export function middleware(request: NextRequest) {
   if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: CORS });
 
   // Only a valid key gets its own rate-limit bucket; anything else counts against the IP.
-  const key = hasApiKey(request) || hasAdminKey(request) ? presentedKeys(request).join(",") : null;
-  const limited = rateLimiter(request, key ?? clientIp(request));
+  const key = validKey(request);
+  const limited = rateLimiter(key ?? clientIp(request));
   if (limited.status === 429) return limited;
 
   const { pathname } = request.nextUrl;
@@ -34,9 +33,7 @@ export function middleware(request: NextRequest) {
     for (const [name, value] of Object.entries(CORS)) limited.headers.set(name, value);
     return limited;
   }
-  if (SELF_AUTHENTICATED.some((prefix) => pathname.startsWith(prefix))) return limited;
-  if (PUBLIC_POST.includes(pathname)) return limited;
-  if (process.env.NODE_ENV === "development" || key) return limited;
+  if (NO_KEY_CHECK.includes(pathname) || process.env.NODE_ENV === "development" || key) return limited;
   return NextResponse.json({ error: "Invalid API key" }, { status: 403 });
 }
 

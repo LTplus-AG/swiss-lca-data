@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { kbob, SCHEMA_VERSION } from "@/lib/kbob";
 import { errorResponse } from "@/api/kbob/lib/respond";
+import { MOVING } from "../respond";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export async function GET() {
           download: `/api/v1/kbob/datasets/${v.id}.json`,
         })),
       },
-      { headers: { "Cache-Control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600" } },
+      { headers: { "Cache-Control": MOVING } },
     );
   } catch (error) {
     return errorResponse(error);

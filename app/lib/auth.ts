@@ -20,11 +20,16 @@ export function presentedKeys(request: Request): string[] {
   return [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
 }
 
-function matchesAny(request: Request, envList: string | undefined): boolean {
+/** The first presented key that is in `envList`, or null. */
+function matchedKey(request: Request, envList: string | undefined): string | null {
   const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  const given = presentedKeys(request);
-  return given.some((g) => keys.some((k) => safeEqual(g, k)));
+  return presentedKeys(request).find((g) => keys.some((k) => safeEqual(g, k))) ?? null;
 }
+const matchesAny = (request: Request, envList: string | undefined) => matchedKey(request, envList) !== null;
+
+/** The valid read or admin key a request presents, or null. */
+export const validKey = (request: Request) =>
+  matchedKey(request, process.env.API_KEYS) ?? matchedKey(request, process.env.ADMIN_API_KEYS);
 
 /** A read key from API_KEYS, as `Authorization: Bearer <key>` or `x-api-key`. */
 export const hasApiKey = (request: Request) => matchesAny(request, process.env.API_KEYS);

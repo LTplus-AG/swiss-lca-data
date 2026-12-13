@@ -39,7 +39,7 @@ export function recordId(version: string, sha256: string) {
   return `${version}-${sha256.slice(0, 12)}`;
 }
 
-const datasetKey = (dataset: KbobDataset) => `kbob/v1/${recordId(dataset.source.version, dataset.source.sha256)}`;
+const datasetKey = (dataset: KbobDataset) => `kbob/v1/${dataset.id}`;
 
 /** The legacy-shape file is stored next to dataset.json. */
 const legacyUrl = (record: VersionRecord) => record.datasetUrl.replace(/dataset\.json$/, "legacy.json");

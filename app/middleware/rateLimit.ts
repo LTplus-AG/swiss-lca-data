@@ -6,18 +6,18 @@ const rateLimit = new Map<string, { count: number; resetTime: number }>();
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_REQUESTS = 100; // Limit each IP/API key to 100 requests per window
 
+let nextSweep = 0;
+
 /** `identifier` is a validated API key or the client IP, never an unchecked header. */
-export function rateLimiter(req: Request, identifier: string) {
+export function rateLimiter(identifier: string) {
   const now = Date.now();
-  const windowStart = now - WINDOW_MS;
-  
-  // Clean up expired entries
-  for (const [key, value] of rateLimit.entries()) {
-    if (value.resetTime < now) {
-      rateLimit.delete(key);
-    }
+
+  // Drop expired entries, at most once a minute rather than on every request.
+  if (now > nextSweep) {
+    for (const [key, value] of rateLimit.entries()) if (value.resetTime < now) rateLimit.delete(key);
+    nextSweep = now + 60_000;
   }
-  
+
   // Get or create rate limit entry
   const currentLimit = rateLimit.get(identifier) || {
     count: 0,
