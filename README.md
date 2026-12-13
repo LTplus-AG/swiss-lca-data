@@ -86,7 +86,7 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 
 ## Public API
 
-KBOB data is public: `GET` reads under `/api/` work without a key, with open CORS. The exception is `GET /api/cron/kbob`, which needs `CRON_SECRET`. New integrations should use the versioned contract in [docs/kbob-dataset-v1.md](docs/kbob-dataset-v1.md) (`/api/v1/kbob/versions`, `/api/v1/kbob/materials`, `/api/v1/kbob/datasets/<id>.json`). The flat `/api/kbob/*` routes stay for existing consumers. Rate limiting is best effort: about 300 requests per 15 minutes per IP, counted per server instance.
+KBOB data is public: `GET` reads under `/api/` work without a key, with open CORS. The exceptions: `GET /api/cron/kbob` needs `CRON_SECRET` or an admin key, and `/api/kbob/versions` fills `pendingVersion` only for an admin key. New integrations should use the versioned contract in [docs/kbob-dataset-v1.md](docs/kbob-dataset-v1.md) (`/api/v1/kbob/versions`, `/api/v1/kbob/materials`, `/api/v1/kbob/datasets/<id>.json`). The flat `/api/kbob/*` routes stay for existing consumers. Rate limiting is best effort: about 300 requests per 15 minutes per IP, counted per server instance.
 
 ## KBOB Data Ingestion
 

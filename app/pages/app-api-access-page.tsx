@@ -861,7 +861,7 @@ export default function ApiAccessPage() {
   const generateCode = () => {
     const url = selectedEndpoint.endpoint.replace(
       /{(\w+)}/g,
-      (_, p) => params[p] || `{${p}}`
+      (_, p) => (params[p] ? encodeURIComponent(params[p]) : `{${p}}`)
     );
 
     const queryParams = selectedEndpoint.params
@@ -887,7 +887,7 @@ fetch(\`${fullUrl}\`)
       // Build the URL with parameters
       const url = selectedEndpoint.endpoint.replace(
         /{(\w+)}/g,
-        (_, p) => params[p] || `{${p}}`
+        (_, p) => (params[p] ? encodeURIComponent(params[p]) : `{${p}}`)
       );
 
       // Check for missing path parameters
@@ -949,7 +949,7 @@ fetch(\`${fullUrl}\`)
   // Update the fetchRandomUUID function to get multiple unique UUIDs
   const fetchRandomUUIDs = async (count: number = 2) => {
     try {
-      const versionParam = params.version ? `?version=${params.version}` : "";
+      const versionParam = params.version ? `?version=${encodeURIComponent(params.version)}` : "";
       const response = await fetch(`/api/kbob/materials${versionParam}`);
       const data = await response.json();
       if (data.success && data.materials.length >= count) {

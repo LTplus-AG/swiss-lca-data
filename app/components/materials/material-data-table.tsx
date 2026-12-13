@@ -88,6 +88,12 @@ interface Indicator {
 // Add the MaterialsTableComponent
 export function MaterialsTableComponent() {
   const [searchTerm, setSearchTerm] = useState("");
+  // Reads are rate-limited per IP, so fetch once typing pauses, not per keystroke.
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
   const [visibleColumns, setVisibleColumns] = useState([
     "id",
     "nameDE",
@@ -98,6 +104,7 @@ export function MaterialsTableComponent() {
     "primaryEnergyNonRenewableTotal",
   ]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [allMaterials, setAllMaterials] = useState<KBOBMaterial[]>([]); // Store all materials
   const [displayedMaterials, setDisplayedMaterials] = useState<KBOBMaterial[]>( // Filtered/grouped materials
     []
@@ -220,8 +227,9 @@ export function MaterialsTableComponent() {
   const fetchMaterials = async (currentPage: number) => {
     try {
       setLoading(true);
+      setFetchError(null);
       const pageSizeParam = pageSize === "All" ? "all" : pageSize;
-      const searchQuery = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : "";
+      const searchQuery = debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch)}` : "";
       const versionParam =
         selectedVersion && selectedVersion !== "current" ? `&version=${encodeURIComponent(selectedVersion)}` : "";
 
@@ -230,17 +238,19 @@ export function MaterialsTableComponent() {
       );
       const data = await response.json();
 
-      if (data.success) {
+      if (response.ok && data.success) {
         setAllMaterials(data.materials);
         setDisplayedMaterials(data.materials);
         setTotalPages(data.totalPages);
         setPage(data.currentPage);
       } else {
-        console.error("Invalid data format received:", data);
+        console.error("Materials request failed:", response.status, data);
+        setFetchError(response.status === 429 ? "Too many requests. Try again in a few minutes." : "Could not load materials.");
         setDisplayedMaterials([]);
       }
     } catch (error) {
       console.error("Error fetching materials:", error);
+      setFetchError("Could not load materials.");
       setDisplayedMaterials([]);
     } finally {
       setLoading(false);
@@ -250,7 +260,7 @@ export function MaterialsTableComponent() {
   // Update useEffect to use the new fetch function
   useEffect(() => {
     fetchMaterials(page);
-  }, [page, searchTerm, pageSize, selectedVersion]);
+  }, [page, debouncedSearch, pageSize, selectedVersion]);
 
   // Add pagination range function
   const getPaginationRange = (currentPage: number, totalPages: number) => {
@@ -840,7 +850,7 @@ export function MaterialsTableComponent() {
                       colSpan={visibleColumns.length}
                       className="h-24 text-center"
                     >
-                      No materials found.
+                      {fetchError ?? "No materials found."}
                     </TableCell>
                   </TableRow>
                 )}

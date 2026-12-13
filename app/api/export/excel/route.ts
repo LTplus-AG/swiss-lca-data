@@ -16,7 +16,13 @@ export async function POST(request: Request) {
   }
   try {
     const { materials, metadata } = await request.json();
-    if (!Array.isArray(materials) || materials.length > MAX_ROWS || typeof metadata?.exportInfo !== "object") {
+    const isObject = (v: unknown) => typeof v === "object" && v !== null;
+    if (
+      !Array.isArray(materials) ||
+      materials.length > MAX_ROWS ||
+      !materials.every(isObject) ||
+      !isObject(metadata?.exportInfo)
+    ) {
       return Response.json(
         { error: `Body must be { materials: object[] (at most ${MAX_ROWS}), metadata: { exportInfo: object } }` },
         { status: 400 },

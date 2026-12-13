@@ -261,7 +261,7 @@ export default function DataExplorerPage() {
     fetchingVersionsRef.current.add(version);
 
     try {
-      const response = await fetch(`/api/kbob/materials?pageSize=all&version=${version}`);
+      const response = await fetch(`/api/kbob/materials?pageSize=all&version=${encodeURIComponent(version)}`);
       const data = await response.json();
 
       if (data.success && Array.isArray(data.materials)) {
@@ -286,7 +286,7 @@ export default function DataExplorerPage() {
       setLoading(true);
       // Use latest version if available, otherwise no version param (defaults to current)
       const latestVersion = availableVersions.length > 0 ? availableVersions[0].version : null;
-      const versionParam = latestVersion ? `&version=${latestVersion}` : "";
+      const versionParam = latestVersion ? `&version=${encodeURIComponent(latestVersion)}` : "";
       const response = await fetch(`/api/kbob/materials?pageSize=all${versionParam}`);
       const data = await response.json();
 
