@@ -28,7 +28,7 @@ export async function GET() {
             version: pending.version,
             publishDate: pending.publishedAt,
             url: pending.sourceUrl,
-            filename: pending.sourceUrl.split("/").pop(),
+            filename: new URL(pending.sourceUrl).pathname.split("/").pop(),
             timestamp: pending.ingestedAt,
             materialsCount: pending.materialsCount,
           }

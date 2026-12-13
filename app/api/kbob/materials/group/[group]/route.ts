@@ -10,7 +10,8 @@ export async function GET(
     const { searchParams } = new URL(request.url);
     const version = searchParams.get("version");
     const loaded = await loadMaterials(version);
-    const group = safeDecode((await params).group).toLowerCase();
+    // Next has already decoded the path segment; decoding again would turn a literal "%20" into a space.
+    const group = (await params).group.toLowerCase();
     const materials = loaded.materials.filter(
       (m) => m.group.toLowerCase() === group
     );
@@ -22,13 +23,5 @@ export async function GET(
     });
   } catch (error) {
     return errorResponse(error);
-  }
-}
-
-function safeDecode(value: string) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
   }
 }

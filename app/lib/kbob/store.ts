@@ -36,8 +36,11 @@ export interface KbobStore {
   snapshot(): Promise<{ records: VersionRecord[]; currentId: string | null }>;
   /** Store a new record. False, and nothing written, when the id already exists. */
   addRecord(record: VersionRecord): Promise<boolean>;
-  /** Write a record; with `makeCurrent`, also point current at it (atomically in KV, not in fileStore). */
-  putRecord(record: VersionRecord, makeCurrent?: boolean): Promise<void>;
+  /**
+   * Write a record and the `alongside` records; with `makeCurrent`, also point current at it.
+   * One transaction in KV; fileStore writes them one by one.
+   */
+  putRecord(record: VersionRecord, makeCurrent?: boolean, alongside?: VersionRecord[]): Promise<void>;
   putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
@@ -116,10 +119,12 @@ export function fileStore(dir: string): KbobStore {
         await fs.rm(tmp, { force: true });
       }
     },
-    // Two writes, not atomic: a failure between them leaves the record approved but not
-    // current. Local use only (CLI, dev server); approve it again by id from the CLI.
-    async putRecord(record, makeCurrent) {
+    // Not atomic (see the interface). Local use only (CLI, dev server): after a failure,
+    // approve it again by id from the CLI.
+    async putRecord(record, makeCurrent, alongside = []) {
+      // The record first: if a write fails after it, the label has two holders, never none.
       await writeJson(file("records", `${record.id}.json`), record);
+      for (const other of alongside) await writeJson(file("records", `${other.id}.json`), other);
       if (makeCurrent) await writeJson(file("current.json"), { id: record.id });
     },
     async putDataset(dataset, legacy) {
@@ -187,8 +192,9 @@ export function vercelStore(): KbobStore {
     async addRecord(record) {
       return (await (await kv()).hsetnx(RECORDS_KEY, record.id, record)) === 1;
     },
-    async putRecord(record, makeCurrent) {
-      const tx = (await kv()).multi().hset(RECORDS_KEY, { [record.id]: record });
+    async putRecord(record, makeCurrent, alongside = []) {
+      const records = Object.fromEntries([...alongside, record].map((r) => [r.id, r]));
+      const tx = (await kv()).multi().hset(RECORDS_KEY, records);
       if (makeCurrent) tx.set(CURRENT_KEY, record.id);
       await tx.exec(); // MULTI/EXEC: no reader sees one write without the other
     },

@@ -15,6 +15,12 @@ describe("compareMaterials", () => {
     expect(changes.examples[0]).toBe(`${added[0].kbobId} ${added[0].name.de}: new`);
   });
 
+  it("counts a material whose density unit changed as changed", () => {
+    const [first, ...rest] = before;
+    const moved = { ...first, density: { ...first.density, unit: first.density.unit === "kg/m2" ? "kg/m3" : "kg/m2" } };
+    expect(compareMaterials("x", before, [moved, ...rest])).toMatchObject({ added: 0, removed: 0, changed: 1 });
+  });
+
   it("counts removed and changed materials", () => {
     const [first, ...rest] = before;
     const changed = { ...rest[0], totals: { ...rest[0].totals, GWP: (rest[0].totals.GWP ?? 0) + 1 } };
