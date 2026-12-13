@@ -48,6 +48,18 @@ describe("KBOB update path", () => {
     await pipeline.approve((await pipeline.ingestVersion("8.02")).record.id);
     return pipeline;
   };
+  /**
+   * KBOB replaced 9.0: the replacement is ingested at 09:00, a delayed listing ingests the original
+   * at 09:05. Both are approved as Slack would, the original first while nothing is current.
+   */
+  const approveOriginalThenReplacement = async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check();
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+    const replacementApproval = await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    return { now, original, replacement, replacementApproval };
+  };
 
   it("stores a new release as pending, serves nothing until approved, then serves it", async () => {
     const result = await ctx.pipeline.check();
@@ -265,36 +277,27 @@ describe("KBOB update path", () => {
   });
 
   it("marks the earlier approved file superseded when KBOB's current file is approved over it", async () => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
-    await now.approve(original.id, { onlyPending: true, current: "unless-older" }); // nothing current yet
-    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    const { replacement, replacementApproval } = await approveOriginalThenReplacement();
+    expect(replacementApproval.current).toBe(true);
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
   it("falls back to KBOB's file, not a superseded one, when the current pointer is broken", async () => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
-    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
-    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    const { now, replacement } = await approveOriginalThenReplacement();
 
     writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: "9.0-gone" }));
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
-  it("clears superseded when an admin approves the file again", async () => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
-    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
-    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+  it("clears superseded when an admin approves the file again, and supersedes its sibling", async () => {
+    const { now, original, replacement } = await approveOriginalThenReplacement();
     // KBOB went back to the original, and an admin says so.
     const { record } = await setup({}, ctx.dir).pipeline.approve(original.id, { current: true });
     expect(record.superseded).toBeUndefined();
+    const state = await now.getState();
+    expect(state.versions.find((v) => v.id === replacement.id)?.superseded).toBe(true);
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(original.sha256);

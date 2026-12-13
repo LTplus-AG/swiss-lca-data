@@ -332,9 +332,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
-        // KBOB serves this file, so the other approved files under its label are its past.
-        // A failed mark only costs label order, not the approval that already happened.
-        if (served) {
+        // KBOB serves this file, or an admin made it current: the other approved files under its
+        // label are its past. A failed mark only costs label order, not the approval that already happened.
+        if (served || (!unlessOlder && makeCurrent)) {
           for (const old of sameLabel.filter((v) => v.status === "approved" && !v.superseded)) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }
