@@ -21,7 +21,7 @@ const MONTHS: Record<string, string> = {
  * carries an aria-label like
  * "Download Ökobilanzdaten im Baubereich (Version 9.0) . XLSX, 605.13 kB, 14. Juli 2026".
  */
-export function findPublications(html: string, pageUrl = KBOB_PAGE_URL): Publication[] {
+export function findPublications(html: string): Publication[] {
   const $ = cheerio.load(html);
   const byVersion = new Map<string, Publication>();
 
@@ -38,7 +38,7 @@ export function findPublications(html: string, pageUrl = KBOB_PAGE_URL): Publica
     const publication: Publication = {
       version: normalizeVersion(version),
       title: label.replace(/^Download\s+/i, "").replace(/\s*\.\s*XLSX.*$/i, "").trim(),
-      url: new URL(href, pageUrl).toString(),
+      url: new URL(href, KBOB_PAGE_URL).toString(),
       publishedAt: date && month ? `${date[3]}-${month}-${date[1].padStart(2, "0")}` : null,
     };
     if (!byVersion.has(publication.version)) byVersion.set(publication.version, publication);
