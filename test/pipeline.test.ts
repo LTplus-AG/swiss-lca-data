@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
+import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
 import { fakeFetch, PAGE, redirectTo, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
@@ -52,11 +52,11 @@ describe("KBOB update path", () => {
    * KBOB replaced 9.0: the replacement is ingested at 09:00, a delayed listing ingests the original
    * at 09:05. Both are approved as Slack would, the original first while nothing is current.
    */
-  const approveOriginalThenReplacement = async () => {
+  const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = { onlyPending: true, current: "unless-older" }) => {
     const { record: replacement } = await setupServing(V9_REUPLOAD).check();
     const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
     const now = setupServing(V9_REUPLOAD);
-    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(original.id, originalOptions);
     const replacementApproval = await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
     return { now, original, replacement, replacementApproval };
   };
@@ -318,11 +318,8 @@ describe("KBOB update path", () => {
   });
 
   it("makes the file Slack makes current, with nothing current before, its label's file", async () => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
-    await now.approve(original.id, { current: false });
-    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    const { replacement, replacementApproval } = await approveOriginalThenReplacement({ current: false });
+    expect(replacementApproval.current).toBe(true);
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);

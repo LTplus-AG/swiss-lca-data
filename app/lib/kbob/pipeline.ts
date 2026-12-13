@@ -330,16 +330,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const served = askKbob && (await servedSha256(found.version)) === found.sha256;
         const superseded = askKbob && !served;
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
-        // A label's file is decided by KBOB when asked, otherwise by becoming current; any other
-        // approval keeps what was decided before.
-        const labelsFile = askKbob ? served : makeCurrent;
-        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || (labelsFile ? undefined : found.superseded) };
+        // Becoming current makes it its label's file; any other approval keeps what was decided before.
+        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || (makeCurrent ? undefined : found.superseded) };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
         // The other approved files under its label are its past. A failed mark only costs label
         // order, not the approval that already happened.
-        if (labelsFile) {
+        if (makeCurrent) {
           for (const old of sameLabel.filter((v) => v.status === "approved" && !v.superseded)) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }
