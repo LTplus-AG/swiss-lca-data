@@ -206,17 +206,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * Publish a stored version. By default it also becomes current, which is
      * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
-     * `"unless-older"` makes it current only if its label is not older than
-     * the current one (Slack buttons, so approving a backfill keeps 9.0 current).
+     * `"unless-older"` makes it current only if it is not older than the current
+     * record: a lower label, or the same label ingested earlier (Slack buttons,
+     * so neither a backfill nor a superseded re-upload replaces current).
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     async approve(ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) {
       const { state, found } = await findForAction(ref, options.onlyPending);
       const record = { ...found, status: "approved" as const };
       const makeCurrent =
-        options.current === "unless-older"
-          ? !state.current || compareVersions(found.version, state.current.version) >= 0
-          : (options.current ?? true);
+        options.current === "unless-older" ? !state.current || !isOlder(found, state.current) : (options.current ?? true);
       await store.putRecord(record);
       if (makeCurrent) await store.setCurrent(record.id);
       const current = makeCurrent || record.id === state.current?.id;
@@ -227,6 +226,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     async reject(ref: string, options: { onlyPending?: boolean } = {}) {
       const { state, found } = await findForAction(ref, options.onlyPending);
       if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
+      if (found.status === "approved" && found.id !== ref) {
+        throw new ConflictError(`No pending KBOB version "${ref}". Use the record id (${found.id}) to unpublish it.`);
+      }
       const record = { ...found, status: "rejected" as const };
       await store.putRecord(record);
       await notify({ kind: "rejected", record });
@@ -247,6 +249,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       return materials ? { version: record.version, materials } : null;
     },
   };
+}
+
+/** Lower label, or the same label from an earlier ingest. */
+function isOlder(a: VersionRecord, b: VersionRecord) {
+  const byLabel = compareVersions(a.version, b.version);
+  return byLabel < 0 || (byLabel === 0 && a.ingestedAt < b.ingestedAt);
 }
 
 export class UnknownVersionError extends Error {

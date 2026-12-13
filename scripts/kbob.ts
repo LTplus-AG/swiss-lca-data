@@ -10,7 +10,7 @@
 import { kbob } from "../app/lib/kbob";
 
 async function main() {
-  const [command, version] = process.argv.slice(2);
+  const [command, version] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
   const pipeline = kbob();
   const need = () => {
     if (!version) throw new Error(`${command} needs a version, e.g. 9.0`);

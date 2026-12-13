@@ -789,7 +789,7 @@ export default function ApiAccessPage() {
   useEffect(() => {
     const fetchVersions = async () => {
       try {
-        const response = await fetch("/api/kbob/versions");
+        const response = await fetch("/api/kbob/versions", { headers: { Authorization: `Bearer ${clientConfig.API_KEY}` } });
         const data = await response.json();
         if (data.versions) {
           const versionOptions = [
@@ -969,7 +969,9 @@ fetch('${fullUrl}', {
   const fetchRandomUUIDs = async (count: number = 2) => {
     try {
       const versionParam = params.version ? `?version=${params.version}` : "";
-      const response = await fetch(`/api/kbob/materials${versionParam}`);
+      const response = await fetch(`/api/kbob/materials${versionParam}`, {
+        headers: { Authorization: `Bearer ${clientConfig.API_KEY}` },
+      });
       const data = await response.json();
       if (data.success && data.materials.length >= count) {
         // Get 'count' number of different materials

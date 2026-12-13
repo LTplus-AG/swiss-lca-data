@@ -128,7 +128,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     const line = `${id ?? "no id"} ${text(row[COL.nameDE]) ?? ""}`.trim();
     if (!uuid || !UUID_RE.test(uuid)) {
       // Notes, subheaders and calculator hints have no UUID. A material row with a bad one is reported.
-      if (uuid && id && MATERIAL_ID_RE.test(id)) warnings.push(`${line}: "${uuid}" is not a UUID, skipped this row.`);
+      if (id && MATERIAL_ID_RE.test(id)) warnings.push(`${line}: ${uuid ? `"${uuid}" is not a UUID` : "no UUID"}, skipped this row.`);
       continue;
     }
 

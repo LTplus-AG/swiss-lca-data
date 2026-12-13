@@ -17,13 +17,17 @@ function fakeFetch(files: Record<string, Uint8Array | string>) {
 }
 
 /** A pipeline over a store directory; pass `dir` to simulate a later run on the same store. */
-function setup(files: Record<string, Uint8Array | string> = {}, dir = mkdtempSync(path.join(tmpdir(), "kbob-store-"))) {
+function setup(
+  files: Record<string, Uint8Array | string> = {},
+  dir = mkdtempSync(path.join(tmpdir(), "kbob-store-")),
+  at = "2026-12-13T09:00:00Z",
+) {
   const events: KbobEvent[] = [];
   const pipeline = createKbobPipeline({
     store: fileStore(dir),
     fetch: fakeFetch(files),
     notify: async (e) => void events.push(e),
-    now: () => new Date("2026-12-13T09:00:00Z"),
+    now: () => new Date(at),
   });
   return { pipeline, events, dir };
 }
@@ -138,6 +142,30 @@ describe("KBOB update path", () => {
     await fileStore(ctx.dir).putRecord({ ...record, status: "rejected" });
     expect((await ctx.pipeline.getState()).current).toBeNull();
     expect(await ctx.pipeline.getDataset()).toBeNull();
+  });
+
+  it("does not let a stale Slack message replace current with an earlier upload of the same label", async () => {
+    const { record: first } = await ctx.pipeline.check();
+    const changed = Uint8Array.from(V9);
+    changed[changed.length - 10] ^= 0xff;
+    const later = setup({ [V9_URL]: changed }, ctx.dir, "2026-12-14T09:00:00Z");
+    const { record: second } = await later.pipeline.check();
+    await later.pipeline.approve("9.0"); // picks the newer pending upload
+
+    const result = await later.pipeline.approve(first.id, { onlyPending: true, current: "unless-older" });
+    expect(result.current).toBe(false);
+    expect((await later.pipeline.getState()).current?.id).toBe(second.id);
+  });
+
+  it("only unpublishes an approved, non-current record by id, not by label", async () => {
+    await ctx.pipeline.check();
+    await ctx.pipeline.approve("9.0");
+    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { record } = await pipeline.ingestVersion("8.02");
+    await pipeline.approve(record.id, { current: false });
+
+    await expect(pipeline.reject("8.02")).rejects.toThrow(/Use the record id/);
+    expect((await pipeline.reject(record.id)).status).toBe("rejected");
   });
 
   it("approves a backfill from Slack without making it current", async () => {
