@@ -403,15 +403,13 @@ describe("KBOB update path", () => {
     expect(logged).toHaveBeenCalledWith("[kbob] Slack decision failed", expect.any(Error));
   });
 
-  it("makes Slack's first approval current while KBOB is down, without deciding the label", async () => {
-    const { original, replacement } = await ingestReplacementThenOriginal();
+  it("leaves Slack's first approval pending while KBOB is down; an admin approve still works", async () => {
+    const { original } = await ingestReplacementThenOriginal();
     const down = setupDown();
 
-    const result = await down.approve(original.id, { onlyPending: true, current: "unless-older" });
-    expect(result).toMatchObject({ current: true, superseded: false });
-    await down.approve(replacement.id, { current: false });
-    const other = await moveCurrentTo802();
-    expect((await other.getDataset("9.0"))!.source.sha256).toBe(original.sha256); // ingest order, nothing decided
+    await expect(down.approve(original.id, { onlyPending: true, current: "unless-older" })).rejects.toThrow(/Try again/);
+    expect((await down.getState()).current).toBeNull();
+    expect((await down.approve(original.id)).current).toBe(true);
   });
 
   it("reports KBOB being down as KbobUnreachableError from the daily check, and tells Slack", async () => {

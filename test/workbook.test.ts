@@ -9,20 +9,19 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
 
   it("reads the version the file declares", () => {
     expect(version).toBe("9.0");
-    const declaring = declaredVersion; // the P1 round trip is "reads the version from P1 only" below
-    expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6")).toBe("6.0");
-    expect(declaring("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
-    expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6.")).toBe("6.0");
-    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 8.02a")).toThrow(/declares no version/);
-    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9.0-rc1")).toThrow(/declares no version/);
-    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9..0")).toThrow(/declares no version/);
-    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9.0, Entwurf")).toThrow(/declares no version/);
-    expect(declaring("Ökobilanzdaten im Baubereich (Version 9.0)")).toBe("9.0");
-    expect(declaring("Ökobilanzdaten im Baubereich (Version 9.0).")).toBe("9.0");
+    expect(declaredVersion("KBOB / ecobau / IPB  2009/1:2022, Version 6")).toBe("6.0");
+    expect(declaredVersion("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
+    expect(declaredVersion("KBOB / ecobau / IPB  2009/1:2022, Version 6.")).toBe("6.0");
+    expect(() => declaredVersion("KBOB/ecobau-Liste 2022, Version 8.02a")).toThrow(/declares no version/);
+    expect(() => declaredVersion("KBOB/ecobau-Liste 2022, Version 9.0-rc1")).toThrow(/declares no version/);
+    expect(() => declaredVersion("KBOB/ecobau-Liste 2022, Version 9..0")).toThrow(/declares no version/);
+    expect(() => declaredVersion("KBOB/ecobau-Liste 2022, Version 9.0, Entwurf")).toThrow(/declares no version/);
+    expect(declaredVersion("Ökobilanzdaten im Baubereich (Version 9.0)")).toBe("9.0");
+    expect(declaredVersion("Ökobilanzdaten im Baubereich (Version 9.0).")).toBe("9.0");
     for (const bad of ["Version 9..", "Version 9.0..", "Version 9.0))"]) {
-      expect(() => declaring(`KBOB/ecobau-Liste 2022, ${bad}`)).toThrow(/declares no version/);
+      expect(() => declaredVersion(`KBOB/ecobau-Liste 2022, ${bad}`)).toThrow(/declares no version/);
     }
-    expect(() => declaring("Ökobilanzdaten im Baubereich (Version 9.0)-Entwurf")).toThrow(/declares no version/);
+    expect(() => declaredVersion("Ökobilanzdaten im Baubereich (Version 9.0)-Entwurf")).toThrow(/declares no version/);
   });
 
   it("reads every material row once", () => {
