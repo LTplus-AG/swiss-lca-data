@@ -13,10 +13,13 @@ export async function POST(request: Request) {
   const { action, version, current } = (await request.json().catch(() => ({}))) as {
     action?: string;
     version?: string;
-    current?: boolean;
+    current?: unknown;
   };
-  if ((action !== "approve" && action !== "reject") || typeof version !== "string") {
-    return NextResponse.json({ error: 'Body must be { action: "approve" | "reject", version: string }' }, { status: 400 });
+  if ((action !== "approve" && action !== "reject") || typeof version !== "string" || !["boolean", "undefined"].includes(typeof current)) {
+    return NextResponse.json(
+      { error: 'Body must be { action: "approve" | "reject", version: string, current?: boolean }' },
+      { status: 400 },
+    );
   }
   try {
     const result =

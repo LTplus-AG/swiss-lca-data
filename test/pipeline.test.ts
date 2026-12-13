@@ -118,6 +118,19 @@ describe("KBOB update path", () => {
     expect((await later.pipeline.getState()).current?.id).toBe(approved.id);
   });
 
+  it("never brings back a rejected file by label", async () => {
+    await ctx.pipeline.check();
+    const { record: approved } = await ctx.pipeline.approve("9.0", { current: false });
+    const changed = Uint8Array.from(V9);
+    changed[changed.length - 10] ^= 0xff;
+    const later = setup({ [V9_URL]: changed }, ctx.dir);
+    const { record: reupload } = await later.pipeline.check();
+    await later.pipeline.reject(reupload.id);
+
+    expect((await later.pipeline.approve("9.0")).record.id).toBe(approved.id);
+    expect((await later.pipeline.getState()).current?.id).toBe(approved.id);
+  });
+
   it("approves a backfill from Slack without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");

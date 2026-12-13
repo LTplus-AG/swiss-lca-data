@@ -153,10 +153,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     }
   }
 
-  /** The record an approve/reject acts on (pending first), or throw. */
+  /**
+   * The record an approve/reject acts on, or throw. A label means its pending
+   * record, else (admin only) its approved one. A rejected record is only
+   * reachable by id, so a label can never bring back a file someone rejected.
+   */
   async function findForAction(ref: string, onlyPending = false) {
     const state = await getState();
-    const found = pick(state, ref, (v) => v.status === "pending") ?? (onlyPending ? null : pick(state, ref));
+    const found =
+      pick(state, ref, (v) => v.status === "pending") ??
+      (onlyPending ? null : pick(state, ref, (v) => v.status !== "rejected" || v.id === ref));
     if (!found) throw onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
     return { state, found };
   }
@@ -210,8 +216,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
           : (options.current ?? true);
       await store.putRecord(record);
       if (makeCurrent) await store.setCurrent(record.id);
-      await notify({ kind: "approved", record, previous: state.current, current: makeCurrent });
-      return { record, current: makeCurrent };
+      const current = makeCurrent || record.id === state.current?.id;
+      await notify({ kind: "approved", record, previous: state.current, current });
+      return { record, current };
     },
 
     async reject(ref: string, options: { onlyPending?: boolean } = {}) {

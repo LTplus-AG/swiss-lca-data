@@ -63,7 +63,7 @@ export function fileStore(dir: string): KbobStore {
   return {
     async listRecords() {
       const names = await fs.readdir(file("records")).catch(() => [] as string[]);
-      const records = await Promise.all(names.map((n) => readJson<VersionRecord>(file("records", n))));
+      const records = await Promise.all(names.filter((n) => n.endsWith(".json")).map((n) => readJson<VersionRecord>(file("records", n))));
       return records.filter((r): r is VersionRecord => r !== null);
     },
     putRecord: (record) => writeJson(file("records", `${record.id}.json`), record),

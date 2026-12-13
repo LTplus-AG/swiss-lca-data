@@ -112,6 +112,17 @@ KBOB_STORE_DIR=.kbob-store npm run kbob -- approve 9.0
 npm test
 ```
 
+### First deploy of this store
+
+The store uses new keys (`kbob:v1:*` in KV, `kbob/v1/` in Blob) and does not read the old ones, so the read routes answer 500 until a version is approved. Right after deploying, with the production KV and Blob env vars loaded (`vercel env pull`):
+
+```bash
+npm run kbob -- check && npm run kbob -- approve 9.0
+for v in 8.02 8.0 7.0 6.2 6.0 5.0; do npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current; done
+```
+
+The loop keeps `?version=<label>` working for the older labels KBOB still lists. 4.0 is no longer on the KBOB page and is not restored.
+
 ## License
 
 This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0) - see the [LICENSE](LICENSE) file for details.
