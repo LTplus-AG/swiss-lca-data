@@ -303,6 +303,15 @@ describe("KBOB update path", () => {
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(original.sha256);
   });
 
+  it("keeps superseded when an admin publishes the file again without making it current", async () => {
+    const { original, replacement } = await approveOriginalThenReplacement();
+    const { record } = await setup({}, ctx.dir).pipeline.approve(original.id, { current: false });
+    expect(record.superseded).toBe(true);
+
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+  });
+
   it("serves KBOB's replacement for its label after a slow download of the original finishes last", async () => {
     // The original's download starts at 08:59, before KBOB swaps the file, and finishes at 09:05.
     let clock = "2026-12-13T08:59:00Z";

@@ -313,6 +313,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * older than current's, so a backfill never replaces current. When another
      * record shares the label, it must also be the file KBOB serves now:
      * `superseded` says KBOB no longer serves it, and it is published without becoming current.
+     * Making a record current, by default or a rollback, also makes it its label's file: label
+     * reads keep answering with it after current moves on.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
@@ -326,15 +328,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const askKbob = unlessOlder && state.current !== null && notOlder && sameLabel.length > 0;
         const served = askKbob && (await servedSha256(found.version)) === found.sha256;
         const superseded = askKbob && !served;
-        // Each approval decides superseded afresh: an admin may approve a file KBOB serves again.
-        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || undefined };
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
+        // A label's file is decided by KBOB (served) or by an admin making it current; any other
+        // approval keeps what was decided before.
+        const decidesLabel = askKbob || (!unlessOlder && makeCurrent);
+        const record: VersionRecord = { ...found, status: "approved", superseded: (decidesLabel ? superseded : found.superseded) || undefined };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
-        // KBOB serves this file, or an admin made it current: the other approved files under its
-        // label are its past. A failed mark only costs label order, not the approval that already happened.
-        if (served || (!unlessOlder && makeCurrent)) {
+        // The other approved files under its label are its past. A failed mark only costs label
+        // order, not the approval that already happened.
+        if (decidesLabel && !superseded) {
           for (const old of sameLabel.filter((v) => v.status === "approved" && !v.superseded)) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }
