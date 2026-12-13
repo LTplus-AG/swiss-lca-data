@@ -8,7 +8,7 @@ const MAX_REQUESTS = 300; // per IP (or per key for writes) per window, per inst
 
 let nextSweep = 0;
 
-/** `identifier` is a validated API key or the client IP, never an unchecked header. */
+/** `identifier` is a validated API key or the client IP (trustworthy on Vercel, see middleware). */
 export function rateLimiter(identifier: string) {
   const now = Date.now();
 

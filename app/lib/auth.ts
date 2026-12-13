@@ -25,20 +25,15 @@ function matchedKey(request: Request, envList: string | undefined): string | nul
   const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
   return presentedKeys(request).find((g) => keys.some((k) => safeEqual(g, k))) ?? null;
 }
-const matchesAny = (request: Request, envList: string | undefined) => matchedKey(request, envList) !== null;
-
 /** The valid read or admin key a request presents, or null. */
 export const validKey = (request: Request) =>
   matchedKey(request, process.env.API_KEYS) ?? matchedKey(request, process.env.ADMIN_API_KEYS);
-
-/** A read key from API_KEYS, as `Authorization: Bearer <key>` or `x-api-key`. */
-export const hasApiKey = (request: Request) => matchesAny(request, process.env.API_KEYS);
 
 /**
  * A key from ADMIN_API_KEYS. Separate from API_KEYS: the first API key was
  * shipped in the browser bundle until the v1 change, so read keys must never authorize writes.
  */
-export const hasAdminKey = (request: Request) => matchesAny(request, process.env.ADMIN_API_KEYS);
+export const hasAdminKey = (request: Request) => matchedKey(request, process.env.ADMIN_API_KEYS) !== null;
 
 /** Vercel cron sends `Authorization: Bearer $CRON_SECRET` when CRON_SECRET is set. */
 export function isCron(request: Request): boolean {

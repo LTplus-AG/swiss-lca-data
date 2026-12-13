@@ -1,8 +1,22 @@
 import * as XLSX from "xlsx";
 
+/** The site exports at most the KBOB list (about 350 rows); anything far beyond that is not ours. */
+const MAX_ROWS = 5000;
+
+/**
+ * Public (no key, see middleware). Requiring a JSON content type forces a CORS
+ * preflight, which the API refuses for POST, so another site cannot use a plain
+ * form post to make a visitor download a file of its choosing from lcadata.ch.
+ */
 export async function POST(request: Request) {
+  if (!request.headers.get("content-type")?.startsWith("application/json")) {
+    return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  }
   try {
     const { materials, metadata } = await request.json();
+    if (!Array.isArray(materials) || materials.length > MAX_ROWS) {
+      return Response.json({ error: `materials must be an array of at most ${MAX_ROWS} rows` }, { status: 400 });
+    }
 
     // Create workbook
     const wb = XLSX.utils.book_new();

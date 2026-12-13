@@ -13,6 +13,7 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, X-API-Key, Content-Type",
+  "Access-Control-Expose-Headers": "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -21,6 +22,7 @@ const CORS = {
  * here, and the admin routes check for an admin key themselves.
  */
 export function middleware(request: NextRequest) {
+  // Preflights are answered here and not counted: they carry no data and do no work.
   if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: CORS });
 
   if (request.method === "GET" || request.method === "HEAD") {
@@ -41,7 +43,10 @@ export function middleware(request: NextRequest) {
   return NextResponse.json({ error: "Invalid API key" }, { status: 403 });
 }
 
-/** Vercel sets x-real-ip (and overwrites x-forwarded-for) to the client address. */
+/**
+ * Vercel sets x-real-ip (and overwrites x-forwarded-for) to the client address.
+ * Off Vercel these headers come from the client, so the limit is only as good as the proxy.
+ */
 function clientIp(request: NextRequest) {
   return request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
 }
