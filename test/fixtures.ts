@@ -1,4 +1,3 @@
-import { createHmac } from "crypto";
 import { mkdtempSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
@@ -61,11 +60,6 @@ export function fakeFetch(files: Record<string, Served> = {}, requested: string[
 
 /** A redirect answer for `fakeFetch`. */
 export const redirectTo = (location: string) => () => new Response(null, { status: 302, headers: { location } });
-
-/** A Slack request signature (v0 HMAC) over timestamp and body. */
-export function sign(secret: string, timestamp: string, body: string) {
-  return `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
-}
 
 /** A pipeline over a store directory; pass `dir` to simulate a later run on the same store. */
 export function setup(

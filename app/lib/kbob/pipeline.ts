@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { compareMaterials, type DatasetChanges } from "./changes";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
 import { compareVersions, findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
 import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
@@ -8,11 +9,9 @@ export type KbobEvent =
   | {
       kind: "pending";
       record: VersionRecord;
-      /** The parser warnings; empty on a reminder, where only `record.warnings` (the count) is at hand. */
       warnings: string[];
       previous: VersionRecord | null;
       replacesSameLabel: boolean;
-      reminder?: boolean;
     }
   | { kind: "approved"; record: VersionRecord; previous: VersionRecord | null; current: boolean }
   | { kind: "rejected"; record: VersionRecord }
@@ -28,6 +27,10 @@ export type CheckResult = {
     | "rejected-before"
     | "approved-not-current";
   record: VersionRecord;
+  /** The parse warnings of a pending record; empty for a decided one. */
+  warnings: string[];
+  /** For a pending record, when a version is current to compare against. */
+  changes?: DatasetChanges;
 };
 
 export type KbobState = { current: VersionRecord | null; versions: VersionRecord[] };
@@ -35,8 +38,8 @@ export type KbobState = { current: VersionRecord | null; versions: VersionRecord
 export type KbobPipelineDeps = {
   store: KbobStore;
   fetch?: typeof fetch;
-  /** Must not throw: a failed notification is logged, never a reason to stop the pipeline. */
-  notify: (event: KbobEvent) => Promise<void>;
+  /** Must not throw. Defaults to a log line; approval itself runs in GitHub Actions (see README). */
+  notify?: (event: KbobEvent) => Promise<void>;
   now?: () => Date;
 };
 
@@ -59,7 +62,7 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 
 /**
  * KBOB ingestion and reads. Every route goes through this:
- * check (cron) -> pending -> approve or reject (Slack or admin) -> current.
+ * check (cron) -> pending -> approve or reject (GitHub approval job or admin) -> current.
  *
  * A version is referred to by its KBOB label ("9.0") or by record id
  * ("9.0-9ae2dfecbbc1"). For reads a label picks the current record, else the
@@ -67,14 +70,19 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
  * first, so a re-published file under a known label can be approved by label.
  */
 export function createKbobPipeline(deps: KbobPipelineDeps) {
-  const { store, notify } = deps;
+  const { store } = deps;
+  // Logs the event with a warning count; the check's answer carries the warnings themselves.
+  const notify =
+    deps.notify ??
+    (async (event: KbobEvent) =>
+      (event.kind === "failed" ? console.error : console.info)("[kbob]", JSON.stringify("warnings" in event ? { ...event, warnings: event.warnings.length } : event)));
   const http = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
 
   /**
    * The body of a KBOB URL. A network failure, timeout or `transient` status is a KbobUnreachableError;
    * any other status, a URL off KBOB's site or a redirect loop is a plain Error. The 20 s default makes a stalled
-   * download fail (and reach Slack) before the 60 s function limit.
+   * download fail before the 60 s function limit.
    */
   async function get(url: string, signal = AbortSignal.timeout(20_000)): Promise<Uint8Array> {
     // Redirects are followed by hand, so each hop is checked before it is requested.
@@ -147,11 +155,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   function knownResult(state: KbobState, known: VersionRecord): CheckResult {
-    return { status: known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status], record: known };
+    return { status: known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status], record: known, warnings: [] };
   }
 
   /** Download, then parse, validate and store as pending, unless this exact file is known. */
-  async function ingest(publication: Publication): Promise<CheckResult & { warnings: string[] }> {
+  async function ingest(publication: Publication): Promise<CheckResult> {
     // Stamped before the download: the moment KBOB served these bytes. A slow download of a file
     // KBOB has since replaced then still sorts before the replacement.
     const ingestedAt = now().toISOString();
@@ -159,7 +167,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const id = recordId(publication.version, sha256);
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
-    if (known) return { ...knownResult(state, known), warnings: [] };
+    if (known) return offer(state, known);
 
     const { version, materials, legacy, warnings } = parseKbobWorkbook(bytes);
     // The link text names the label; the file must agree, or the wrong release goes out under it.
@@ -201,18 +209,47 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (!(await store.addRecord(record))) {
       // A concurrent check stored this file first and may already have a decision. Keep it.
       const latest = await getState();
-      return { ...knownResult(latest, latest.versions.find((v) => v.id === id)!), warnings: [] };
+      return offer(latest, latest.versions.find((v) => v.id === id)!);
     }
     // Read again: a concurrent check may have stored another file under this label meanwhile.
-    const replacesSameLabel = await notifyPending(await getState(), record, warnings);
-    return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings };
+    const latest = await getState();
+    const replacesSameLabel = latest.versions.some((v) => v.version === record.version && v.id !== record.id);
+    await notify({ kind: "pending", record, warnings, previous: latest.current, replacesSameLabel });
+    const before = latest.current && (await load(latest.current));
+    return { status: replacesSameLabel ? "source-changed" : "new-version", record, ...review(latest.current, before, materials, warnings) };
   }
 
-  /** Ask for approval in Slack. Returns whether another record already has this label. */
-  async function notifyPending(state: KbobState, record: VersionRecord, warnings: string[], reminder = false) {
-    const replacesSameLabel = state.versions.some((v) => v.version === record.version && v.id !== record.id);
-    await notify({ kind: "pending", record, warnings, previous: state.current, replacesSameLabel, reminder });
-    return replacesSameLabel;
+  /** A known record. A pending one reloads its warnings and changes, so every approve run shows them. */
+  async function offer(state: KbobState, record: VersionRecord): Promise<CheckResult> {
+    if (record.status !== "pending") return knownResult(state, record);
+    const [dataset, before] = await Promise.all([load(record), state.current && load(state.current)]);
+    if (!dataset) return { ...knownResult(state, record), warnings: [`Could not reload ${record.id}; its warnings and changes are missing here.`] };
+    return { ...knownResult(state, record), ...review(state.current, before, dataset.materials, dataset.warnings) };
+  }
+
+  /** The reviewer's summary is best-effort: a failed read must not fail a check whose record is stored. */
+  async function load(record: VersionRecord) {
+    try {
+      const dataset = await store.getDataset(record);
+      if (Array.isArray(dataset?.materials) && Array.isArray(dataset.warnings)) return dataset;
+      console.error(`[kbob] no usable stored dataset for ${record.id}`);
+      return null;
+    } catch (error) {
+      console.error(`[kbob] could not read ${record.id}`, error);
+      return null;
+    }
+  }
+
+  /** Warnings and changes against current. A current dataset that could not be read is named, not hidden. */
+  function review(current: VersionRecord | null, before: KbobDataset | null, materials: KbobDataset["materials"], warnings: string[]) {
+    if (!current) return { warnings };
+    if (!before) return { warnings: [`Could not read ${current.id} to compare against; changes are missing here.`, ...warnings] };
+    try {
+      return { warnings, changes: compareMaterials(current.id, before.materials, materials) };
+    } catch (error) {
+      console.error(`[kbob] could not compare against ${current.id}`, error);
+      return { warnings: [`Could not compare against ${current.id}; changes are missing here.`, ...warnings] };
+    }
   }
 
   async function reportFailure<T>(step: string, run: () => Promise<T>): Promise<T> {
@@ -244,13 +281,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /**
    * Approve and reject look up their record and write under one lock, so decisions never
    * interleave. When the lock is held, a failing lookup wins over "busy": an unknown version,
-   * or a Slack click on a record that is no longer pending, gets its real answer at once.
+   * or an approval of a record that is no longer pending, gets its real answer at once.
    */
   async function decide<L, T>(lookup: () => Promise<L>, run: (found: L) => Promise<T>): Promise<T> {
     const token = await store.tryLock();
     if (!token) {
-      // Unlocked read: in fileStore, record and pointer are separate writes, so an
-      // AlreadyDecidedError's "current" can be a moment stale (local dev only; KV uses MULTI).
       await lookup();
       throw new BusyError("Another KBOB approve or reject is running. Try again.");
     }
@@ -286,15 +321,24 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       return { current: state.current, versions, pending: newest(state.versions, "pending") };
     },
 
-    /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
+    /**
+     * Daily check: store the newest KBOB file as pending, unless it is already known. When that file
+     * is decided, the newest pending record of a label with nothing approved (a backfill) is offered
+     * instead, unless a later file was ingested under its label (KBOB likely withdrew it). A pending
+     * file under an approved label is offered only while it is KBOB's newest file: ingest order cannot
+     * tell a replacement from a replaced file. After that, an admin approves it. A check that fails
+     * (KBOB down, or its newest file broken) offers nothing.
+     */
     check: () =>
-      reportFailure("check", async () => {
-        // Remind about everything already pending first, so a lost Slack message cannot leave a
-        // release waiting unseen, even when today's file fails. All at once: a slow Slack then
-        // costs one 5 s timeout, not one per record, inside the 60 s limit.
+      reportFailure("check", async (): Promise<CheckResult> => {
+        const result = await ingest((await listPublications())[0]);
+        if (result.record.status === "pending") return result;
         const state = await getState();
-        await Promise.all(state.versions.filter((v) => v.status === "pending").map((r) => notifyPending(state, r, [], true)));
-        return ingest((await listPublications())[0]);
+        const approvedLabels = new Set(state.versions.filter((v) => v.status === "approved").map((v) => v.version));
+        const laterSibling = (v: VersionRecord) =>
+          state.versions.some((o) => o.version === v.version && o.ingestedAt > v.ingestedAt);
+        const pending = newest(state.versions.filter((v) => !approvedLabels.has(v.version) && !laterSibling(v)), "pending");
+        return pending ? offer(state, pending) : result;
       }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
@@ -309,20 +353,20 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * Publish a stored version. By default it also becomes current, which is
      * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
-     * `"unless-older"` (Slack buttons) makes it current only if its label is not
+     * `"unless-older"` makes it current only if its label is not
      * older than current's, so a backfill never replaces current.
      *
      * Which file answers for a label (label reads, after current moves on):
-     * - Slack, when another record shares the label, asks KBOB. The file KBOB serves takes the label
+     * - `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
      *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
      *   becomes current only if nothing is current and no other approved file holds the label.
-     * - Otherwise (an admin approve, which never asks KBOB, or a label KBOB no longer lists), a record
-     *   takes its label if an admin makes it current or no other approved file holds the label, and
-     *   is `superseded` otherwise. Slack makes it current only if its label is not older than
+     * - Otherwise (other modes, which never ask KBOB, or a label KBOB no longer lists), a record
+     *   takes its label if it is made current without "unless-older" or no other approved file holds the label, and
+     *   is `superseded` otherwise. `"unless-older"` makes it current only if its label is not older than
      *   current's and no other approved file holds the label. A current record keeps what it had.
      *   To move a held label without asking KBOB, make the right file current, then current again
      *   what should be current.
-     * `onlyPending` refuses anything not waiting for approval (Slack buttons).
+     * `onlyPending` refuses anything not waiting for approval.
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
@@ -331,13 +375,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
-        // Slack waits for KBOB when the label is shared; an admin approve never asks.
+        // "unless-older" waits for KBOB when the label is shared; other modes never ask.
         const askKbob = unlessOlder && sameLabel.length > 0;
         const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
         const replaced = served !== null && served !== found.sha256;
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
-        // Unless KBOB serves this file, a held label blocks Slack. A file KBOB replaced becomes current only with nothing current and a free label.
+        // Unless KBOB serves this file, a held label blocks "unless-older". A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
           ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
           : options.current !== false;
@@ -346,7 +390,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // the current record keeps what it had.
         const labelsFile = served !== null ? !replaced : (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
-        // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
+        // One write in KV (MULTI): a failure leaves the record pending, so the job can be re-run.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
         // The other approved files under its label are its past. A failed mark only costs label
@@ -358,7 +402,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         }
         const current = makeCurrent || wasCurrent;
         await notify({ kind: "approved", record, previous: state.current, current });
-        // `replaced`: KBOB said it serves another file (Slack only; an admin approve never asks).
+        // `replaced`: KBOB said it serves another file ("unless-older" only; an admin approve never asks).
         // A superseded record that is not `replaced` lost to an approved holder.
         return { record, current, superseded: !labelsFile, replaced };
       }),
@@ -439,25 +483,10 @@ export class ConflictError extends Error {
   name = "ConflictError";
 }
 
-/**
- * Why an `onlyPending` action on `ref` cannot go ahead: already decided that way (a repeated
- * button click), or not pending at all.
- */
+/** Why an `onlyPending` action on `ref` cannot go ahead: already decided that way (a re-run job), or not pending at all. */
 function settled(state: KbobState, ref: string, outcome: "approved" | "rejected"): ConflictError {
   const record = state.versions.find((v) => v.id === ref);
-  if (record?.status === outcome) return new AlreadyDecidedError(record, record.id === state.current?.id);
-  return new ConflictError(`No pending KBOB version "${ref}".`);
-}
-
-/** An `onlyPending` action on a record that already has that outcome. */
-export class AlreadyDecidedError extends ConflictError {
-  name = "AlreadyDecidedError";
-  constructor(
-    readonly record: VersionRecord,
-    readonly current: boolean,
-  ) {
-    super(`${record.id} is already ${record.status}.`);
-  }
+  return new ConflictError(record?.status === outcome ? `${record.id} is already ${outcome}.` : `No pending KBOB version "${ref}".`);
 }
 
 /** KBOB's site could not be reached or answered with an error. Retrying later is safe. */

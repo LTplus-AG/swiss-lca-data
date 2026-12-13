@@ -16,7 +16,7 @@ A web application providing access to environmental impact data for construction
 - npm or yarn
 - Vercel account (for KV storage)
 - Clerk account (for authentication)
-- Slack workspace (for notifications and approval workflow)
+- GitHub Actions (daily KBOB check and its approval gate)
 
 ## Environment Variables
 
@@ -37,9 +37,7 @@ CLERK_SECRET_KEY=...
 ADMIN_API_KEYS=admin1
 
 # KBOB update path
-CRON_SECRET=...            # Vercel sends it to /api/cron/kbob; without it the cron is refused
-SLACK_WEBHOOK_URL=...      # where "new version waits for approval" is posted
-SLACK_SIGNING_SECRET=...   # verifies the Approve/Reject button clicks
+CRON_SECRET=...            # the GitHub workflow sends it to /api/cron/kbob; without it the check is refused
 
 # Local development without Vercel storage
 KBOB_STORE_DIR=.kbob-store
@@ -88,12 +86,12 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 
 All of it lives in `app/lib/kbob/` behind `kbob()` (`app/lib/kbob/index.ts`); the API routes only call it.
 
-1. **Check** (daily Vercel cron, `GET /api/cron/kbob`): reads the KBOB download page, downloads the newest xlsx and hashes it.
+1. **Check** (daily GitHub workflow `kbob-update`, `GET /api/cron/kbob`): reads the KBOB download page, downloads the newest xlsx and hashes it.
 2. **Parse and validate**: the header block must match the known KBOB layout, the version the file declares must match its label on the KBOB page, every material ID must match its group heading, and there must be at least 200 materials, or the import fails. Smaller problems become warnings stored with the dataset.
 3. **Store** as *pending* under `kbob/v1/<version>-<sha256 prefix>/<ingest id>/` in Blob. Nothing is served yet.
-4. **Approve or reject** in Slack or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
+4. **Approve or reject** in GitHub (below) or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
-A file KBOB replaces under the same label becomes a separate pending record. Slack buttons only act on pending records and never move current backwards. A label in approve or reject means its pending record; unpublishing an approved record takes its record id (`9.0-9ae2dfecbbc1`). Reads fail until a version is approved, so clients never cache an empty list. Blob URLs, pending ones included, are public but unlisted; the API serves only approved records.
+A file KBOB replaces under the same label becomes a separate pending record. The GitHub approval only acts on pending records and never moves current backwards. A label in approve or reject means its pending record; unpublishing an approved record takes its record id (`9.0-9ae2dfecbbc1`). Reads fail until a version is approved, so clients never cache an empty list. Blob URLs, pending ones included, are public but unlisted; the API serves only approved records.
 
 Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 
@@ -101,9 +99,25 @@ Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 |---|---|---|
 | `GET /api/cron/kbob` | | Run the daily check now |
 | `POST /api/kbob/ingest` | `{ "version": "8.02" }` | Store a listed KBOB release as pending |
-| `POST /api/kbob/approve-version` | `{ "action": "approve" \| "reject", "version": "9.0", "current": true }` | Publish (and by default make current) or reject |
+| `POST /api/kbob/approve-version` | `{ "action": "approve" \| "reject", "version": "9.0", "current": true \| false \| "unless-older", "onlyPending": false }` | Publish (and by default make current) or reject |
 
-Slack setup: create an app at [api.slack.com/apps](https://api.slack.com/apps), enable Incoming Webhooks (`SLACK_WEBHOOK_URL`) and Interactivity with the request URL `https://www.lcadata.ch/api/slack/interactive`, and set its signing secret as `SLACK_SIGNING_SECRET`.
+### Approval in GitHub
+
+`.github/workflows/kbob-update.yml` runs every morning:
+
+1. **check** calls `GET /api/cron/kbob`. A new file is stored as pending, and the run page shows its version, material count, warnings and what it changes against the current dataset.
+2. **approve** waits in the `kbob-approval` environment. GitHub notifies the required reviewers (email, web, mobile app). *Approve and deploy* publishes exactly the record the check stored; *Reject* leaves it pending, and the next morning asks again. A newer run replaces a waiting one.
+3. To reject a file for good, run the workflow by hand with the record id (`9.0-9ae2dfecbbc1`) as the `reject` input. That also needs a reviewer.
+
+When KBOB's newest file is already decided, the check offers the newest pending record of a label with nothing approved (a backfill) instead, unless a later file came in under that label. A failed check fails the run and offers nothing, and GitHub emails about failed scheduled runs. GitHub disables scheduled workflows after 60 days without repository activity and emails first; re-enable it on the Actions tab. All steps are in `scripts/kbob-gh.sh`, which runs the same way locally.
+
+Setup, once:
+
+- Repository secret `KBOB_CRON_SECRET`: the same value as `CRON_SECRET` in Vercel.
+- Environment `kbob-approval`: add the required reviewers, allow only the `main` branch, and add the environment secret `KBOB_ADMIN_KEY`, one of the `ADMIN_API_KEYS` values. Only approved jobs can read it.
+- Optional repository variable `KBOB_API_URL` to point the workflow elsewhere (default `https://www.lcadata.ch`).
+
+`.github/workflows/kbob-e2e.yml` runs the unit tests and tests all of this on pull requests that touch the paths it lists: it builds the app, starts it with a throwaway file store, and runs `scripts/kbob-e2e.sh` against the live KBOB site through the same script.
 
 The same commands run locally against a directory store:
 

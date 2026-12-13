@@ -26,16 +26,14 @@ describe("API middleware", () => {
     expect(res.headers.get("access-control-allow-headers")).toContain("Authorization");
   });
 
-  it("refuses writes without a key, and passes the cron, Slack and the xlsx export to their own checks", () => {
+  it("refuses writes without a key, and passes the cron and the xlsx export to their own checks", () => {
     expect(middleware(req("/api/kbob/ingest", { method: "POST" })).status).toBe(403);
     expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { authorization: "Bearer nope" } })).status).toBe(403);
     // The old read key (once shipped in the browser bundle) authorizes no write.
     expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { "x-api-key": "readkey" } })).status).toBe(403);
     // The cron is a GET, which middleware passes; the route checks CRON_SECRET.
     expect(middleware(req("/api/cron/kbob")).headers.get("x-middleware-next")).toBe("1");
-    for (const path of ["/api/slack/interactive", "/api/export/excel"]) {
-      expect(middleware(req(path, { method: "POST" })).headers.get("x-middleware-next")).toBe("1");
-    }
+    expect(middleware(req("/api/export/excel", { method: "POST" })).headers.get("x-middleware-next")).toBe("1");
     expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { authorization: "Bearer adminkey" } })).headers.get("x-middleware-next")).toBe("1");
   });
 

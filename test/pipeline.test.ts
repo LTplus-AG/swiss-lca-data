@@ -1,16 +1,15 @@
 import { readdirSync, writeFileSync } from "fs";
 import path from "path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "@/lib/kbob";
-import { decideFromSlack } from "@/lib/kbob/slack";
-import { fakeFetch, PAGE, redirectTo, reupload, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
+import { fakeFetch, mutateV9, PAGE, redirectTo, reupload, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
 const V802_REUPLOAD = reupload(V9_AS_802);
-/** What the Slack buttons pass to approve. */
-const slack = { onlyPending: true, current: "unless-older" } as const;
+/** What the GitHub approval job passes to approve. */
+const job = { onlyPending: true, current: "unless-older" } as const;
 /** A KBOB page that lists one file. */
 const listing = (href: string, version = "9.0") =>
   `<a href="${href}" aria-label="Download Ökobilanzdaten im Baubereich (Version ${version}) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
@@ -63,13 +62,13 @@ describe("KBOB update path", () => {
     return { now: setupServing(V9_REUPLOAD), original, replacement };
   };
   /**
-   * After ingestReplacementThenOriginal, the original is approved first while nothing is current (as Slack would, unless
-   * `originalOptions` says otherwise), then the replacement as Slack would.
+   * After ingestReplacementThenOriginal, the original is approved first while nothing is current (as the approval job
+   * would, unless `originalOptions` says otherwise), then the replacement as the job would.
    */
-  const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = { onlyPending: true, current: "unless-older" }) => {
+  const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = job) => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(original.id, originalOptions);
-    const replacementApproval = await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    const replacementApproval = await now.approve(replacement.id, job);
     return { now, original, replacement, replacementApproval };
   };
 
@@ -99,24 +98,13 @@ describe("KBOB update path", () => {
     expect(ctx.events.map((e) => e.kind)).toEqual(["pending", "approved"]);
   });
 
-  it("stores a release once, reminds while it is pending, and stops once approved", async () => {
+  it("stores a release once, says it awaits approval while pending, and up-to-date once approved", async () => {
     await ctx.pipeline.check();
     expect((await ctx.pipeline.check()).status).toBe("awaiting-approval");
-    expect(ctx.events.filter((e) => e.kind === "pending")).toHaveLength(2); // the reminder
     await ctx.pipeline.approve("9.0");
     expect((await ctx.pipeline.check()).status).toBe("up-to-date");
-    expect(ctx.events.filter((e) => e.kind === "pending")).toHaveLength(2);
+    expect(ctx.events.filter((e) => e.kind === "pending")).toHaveLength(1);
     expect((await ctx.pipeline.getState()).versions).toHaveLength(1);
-  });
-
-  it("reminds about a pending backfill on the daily check, not only the newest file", async () => {
-    await ctx.pipeline.check();
-    await ctx.pipeline.approve("9.0");
-    const { pipeline, events } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
-    const { record } = await pipeline.ingestVersion("8.02");
-
-    expect((await pipeline.check()).status).toBe("up-to-date");
-    expect(events.filter((e) => e.kind === "pending").map((e) => e.kind === "pending" && e.record.id)).toEqual([record.id, record.id]);
   });
 
   it("refuses a file whose declared version is not the label KBOB links it under, before storing anything", async () => {
@@ -139,34 +127,6 @@ describe("KBOB update path", () => {
     await expect(setup({ [V802_URL]: declares82 }).pipeline.ingestVersion("8.02")).rejects.toThrow(/declares version 8\.2 .*listed as 8\.02/);
   });
 
-  it("sends the reminders at once, so a slow Slack costs one timeout, not one per record", async () => {
-    await ctx.pipeline.check(); // 9.0 pending
-    await setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline.ingestVersion("8.02"); // 8.02 pending
-    let inFlight = 0;
-    let most = 0;
-    const reminded: string[] = [];
-    const slow = createKbobPipeline({
-      store: fileStore(ctx.dir),
-      fetch: fakeFetch(),
-      notify: async (e) => {
-        if (e.kind === "pending" && e.reminder) reminded.push(e.record.version);
-        most = Math.max(most, ++inFlight);
-        await new Promise((r) => setTimeout(r, 20));
-        inFlight--;
-      },
-    });
-    await slow.check();
-    expect(most).toBe(2);
-    expect(reminded.sort()).toEqual(["8.02", "9.0"]);
-  });
-
-  it("still reminds about pending records when the newest file is broken", async () => {
-    await ctx.pipeline.check(); // 9.0 pending
-    const broken = setup({ [V9_URL]: "<html>not an xlsx</html>" }, ctx.dir);
-    await expect(broken.pipeline.check()).rejects.toThrow();
-    expect(broken.events.map((e) => e.kind)).toEqual(["pending", "failed"]);
-  });
-
   it("does not propose a rejected release again", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.reject("9.0");
@@ -186,14 +146,31 @@ describe("KBOB update path", () => {
     expect(result.record.id).not.toBe(approved.id);
     expect(later.events.at(-1)).toMatchObject({ kind: "pending", replacesSameLabel: true });
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(approved.sha256);
-    expect((await later.pipeline.check()).status).toBe("awaiting-approval");
+    // Offered again the next day, with what the reviewer needs to decide.
+    expect(result.warnings).not.toHaveLength(0);
+    expect(await later.pipeline.check()).toMatchObject({ status: "awaiting-approval", changes: { against: approved.id }, warnings: result.warnings });
 
     await later.pipeline.approve("9.0"); // a label acts on the pending record, not the current one
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(result.record.sha256);
     expect((await later.pipeline.getDataset("9.0"))!.source.sha256).toBe(result.record.sha256);
   });
 
-  it("lets Slack buttons act only on pending records", async () => {
+  it("summarizes what a new file changes against the current dataset", async () => {
+    await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    const changed = mutateV9((rows) => {
+      const header = rows.findIndex((r) => r[0] === "ID-Nummer");
+      const first = rows.findIndex((r, i) => i > header && /^\d{2}\.\d{3}/.test(String(r[0])));
+      rows[first][25] = 999; // total GWP of the first material
+      rows.splice(first + 1, 1); // the material after it is gone
+    });
+
+    const result = await setup({ [V9_URL]: changed }, ctx.dir).pipeline.check();
+    expect(result.changes).toMatchObject({ against: expect.stringMatching(/^9\.0-/), added: 0, removed: 1, changed: 1 });
+    expect(result.changes!.examples[0]).toMatch(/GWP .* -> 999$/);
+    expect((await ctx.pipeline.check()).changes).toBeUndefined(); // a known file has nothing new to compare
+  });
+
+  it("lets the approval job act only on pending records", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id, { onlyPending: true });
     await expect(ctx.pipeline.approve(record.id, { onlyPending: true })).rejects.toThrow(/already approved/);
@@ -239,46 +216,44 @@ describe("KBOB update path", () => {
     expect((await pipeline.getState()).current?.id).toBe(older.id);
   });
 
-  it("does not let a stale Slack message replace current with an earlier upload of the same label", async () => {
+  it("does not let a stale approval replace current with an earlier upload of the same label", async () => {
     const { record: first } = await ctx.pipeline.check();
     const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z");
     const { record: second } = await later.pipeline.check();
     await later.pipeline.approve("9.0"); // picks the newer pending upload
 
-    const result = await later.pipeline.approve(first.id, { onlyPending: true, current: "unless-older" });
+    const result = await later.pipeline.approve(first.id, job);
     expect(result.current).toBe(false);
     expect((await later.pipeline.getState()).current?.id).toBe(second.id);
   });
 
-  it("does not let Slack make a delayed download of a replaced file current", async () => {
+  it("does not let the approval job make a delayed download of a replaced file current", async () => {
     // KBOB now serves the replacement. The original's download started earlier but finished later.
     const { record: replacement } = await setupServing(V9_REUPLOAD).check();
     const delayed = setup({}, ctx.dir, "2026-12-13T09:05:00Z");
     const { record: original } = await delayed.pipeline.check();
     const now = setupServing(V9_REUPLOAD);
-    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(replacement.id, job);
 
-    expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. Published, but KBOB no longer serves this file under 9.0; current is unchanged.",
-    );
+    expect(await now.approve(original.id, job)).toMatchObject({ current: false, superseded: true, replaced: true });
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
-  it("lets Slack make the file KBOB serves now current, even when it was ingested before the one it replaces", async () => {
+  it("lets the approval job make the file KBOB serves now current, even when it was ingested before the one it replaces", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(original.id);
 
-    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    expect((await now.approve(replacement.id, job)).current).toBe(true);
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
   it("keeps a superseded file out of label reads once current moves to another label", async () => {
     const now = setupServing(V9_REUPLOAD); // KBOB serves the replacement
     const { record: replacement } = await now.check(); // 09:00
-    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(replacement.id, job);
     // The original arrives later (a delayed listing) and is approved from the job as superseded.
     const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ superseded: true });
+    expect(await now.approve(original.id, job)).toMatchObject({ superseded: true });
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
@@ -327,7 +302,7 @@ describe("KBOB update path", () => {
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
-  it("makes the file Slack makes current, with nothing current before, its label's file", async () => {
+  it("makes the file the approval job makes current, with nothing current before, its label's file", async () => {
     const { replacement, replacementApproval } = await approveOriginalThenReplacement({ current: false });
     expect(replacementApproval.current).toBe(true);
 
@@ -335,10 +310,10 @@ describe("KBOB update path", () => {
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
-  it("does not let Slack make a replaced file current over an approved file KBOB serves", async () => {
+  it("does not let the approval job make a replaced file current over an approved file KBOB serves", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
-    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect(await now.approve(original.id, job)).toMatchObject({ current: false, superseded: true });
     expect((await now.getState()).current).toBeNull();
 
     const other = await moveCurrentTo802();
@@ -354,17 +329,17 @@ describe("KBOB update path", () => {
       return { now: setup({ [V802_URL]: V802_REUPLOAD }, ctx.dir).pipeline, original, replacement };
     };
 
-    it("keeps KBOB's 8.02 when Slack approves the replacement, then the delayed original", async () => {
+    it("keeps KBOB's 8.02 when the approval job approves the replacement, then the delayed original", async () => {
       const { now, original, replacement } = await ingest802Pair();
-      await now.approve(replacement.id, slack);
-      expect(await now.approve(original.id, slack)).toMatchObject({ current: false, superseded: true });
+      await now.approve(replacement.id, job);
+      expect(await now.approve(original.id, job)).toMatchObject({ current: false, superseded: true });
       expect((await now.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
     });
 
-    it("keeps KBOB's 8.02 when Slack approves the original, then the replacement", async () => {
+    it("keeps KBOB's 8.02 when the approval job approves the original, then the replacement", async () => {
       const { now, original, replacement } = await ingest802Pair();
-      await now.approve(original.id, slack);
-      await now.approve(replacement.id, slack);
+      await now.approve(original.id, job);
+      await now.approve(replacement.id, job);
       expect((await now.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
       expect((await now.getState()).current?.version).toBe("9.0");
     });
@@ -372,34 +347,32 @@ describe("KBOB update path", () => {
     it("lets the first approved 8.02 keep the label when KBOB no longer lists 8.02", async () => {
       const { original, replacement } = await ingest802Pair();
       const unlisted = setup({ [KBOB_PAGE_URL]: listing(V9_URL) }, ctx.dir).pipeline;
-      expect((await unlisted.approve(replacement.id, slack)).superseded).toBe(false);
-      expect((await decideFromSlack(unlisted, original.id, true, "ana")).text).toBe(
-        "KBOB 8.02 approved by ana. Published, but another approved file answers for 8.02; current is unchanged.",
-      );
+      expect((await unlisted.approve(replacement.id, job)).superseded).toBe(false);
+      expect(await unlisted.approve(original.id, job)).toMatchObject({ current: false, superseded: true, replaced: false });
       expect((await unlisted.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
     });
   });
 
-  it("makes a newer label current from Slack when KBOB no longer lists it", async () => {
+  it("makes a newer label current from the approval job when KBOB no longer lists it", async () => {
     const { original, replacement } = await ingestReplacementThenOriginal();
     await moveCurrentTo802();
     const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
-    expect(await unlisted.approve(replacement.id, slack)).toMatchObject({ current: true, superseded: false });
+    expect(await unlisted.approve(replacement.id, job)).toMatchObject({ current: true, superseded: false });
     // The label is held now: a second file does not take it, or current, without KBOB's word.
-    expect(await unlisted.approve(original.id, slack)).toMatchObject({ current: false, superseded: true });
+    expect(await unlisted.approve(original.id, job)).toMatchObject({ current: false, superseded: true });
     expect((await unlisted.getState()).current?.id).toBe(replacement.id);
   });
 
-  it("does not let Slack make a file current over an approved holder on a label KBOB no longer lists", async () => {
+  it("does not let the approval job make a file current over an approved holder on a label KBOB no longer lists", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
     const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
-    expect(await unlisted.approve(original.id, slack)).toMatchObject({ current: false, superseded: true, replaced: false });
+    expect(await unlisted.approve(original.id, job)).toMatchObject({ current: false, superseded: true, replaced: false });
   });
 
   it("keeps a superseded current record superseded on an admin re-approve without current", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
-    expect(await now.approve(original.id, slack)).toMatchObject({ current: true, superseded: true });
+    expect(await now.approve(original.id, job)).toMatchObject({ current: true, superseded: true });
     await now.approve(replacement.id, { current: false });
     expect((await now.approve(original.id, { current: false })).superseded).toBe(true);
 
@@ -449,7 +422,7 @@ describe("KBOB update path", () => {
     clock = "2026-12-13T09:05:00Z";
     release();
     const { record: original } = await pending;
-    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+    await now.approve(original.id, job);
 
     // Current moves to another label; a request for 9.0 must still get KBOB's 9.0.
     const other = await moveCurrentTo802();
@@ -461,46 +434,43 @@ describe("KBOB update path", () => {
     await setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
     const now = setupServing(V9_REUPLOAD);
 
-    expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. It is now current, though KBOB no longer serves this file under 9.0.",
-    );
+    expect(await now.approve(original.id, job)).toMatchObject({ current: true, superseded: true });
     expect((await now.getState()).current?.id).toBe(original.id);
   });
 
-  it("names KBOB in Slack when it cannot check which file KBOB serves, and leaves the record pending", async () => {
+  it("names KBOB when it cannot check which file KBOB serves, and leaves the record pending", async () => {
     await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
     const { record } = await setupServing(V9_REUPLOAD).check();
     const down = setupDown();
 
-    expect((await decideFromSlack(down, record.id, true, "ana")).text).toMatch(
-      /^Could not approve KBOB 9\.0-\w+: could not check which file KBOB serves under 9\.0 \(GET .* returned 503\)\. Try again\.$/,
-    );
+    const error = await down.approve(record.id, job).catch((e) => e);
+    expect(error).toBeInstanceOf(KbobUnreachableError);
+    expect(error.message).toMatch(/^could not check which file KBOB serves under 9\.0 \(GET .* returned 503\)\. Try again\.$/);
     expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
-    await expect(down.approve(record.id, { current: "unless-older" })).rejects.toBeInstanceOf(KbobUnreachableError);
   });
 
-  it("keeps a changed KBOB page an internal error during a Slack approve, not 'unreachable'", async () => {
+  it("keeps a changed KBOB page an internal error during an approve, not 'unreachable'", async () => {
     await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
     const { record } = await setupServing(V9_REUPLOAD).check();
     const redesigned = setup({ [KBOB_PAGE_URL]: "<html>new layout</html>" }, ctx.dir).pipeline;
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    expect((await decideFromSlack(redesigned, record.id, true, "ana")).text).toMatch(/internal error/);
-    expect(logged).toHaveBeenCalledWith("[kbob] Slack decision failed", expect.any(Error));
+    const error = await redesigned.approve(record.id, job).catch((e) => e);
+    expect(error.message).toMatch(/No KBOB xlsx links/);
+    expect(error).not.toBeInstanceOf(KbobUnreachableError);
   });
 
-  it("leaves Slack's first approval pending while KBOB is down; an admin approve still works", async () => {
+  it("leaves the approval job's first approval pending while KBOB is down; an admin approve still works", async () => {
     const { original } = await ingestReplacementThenOriginal();
     const down = setupDown();
 
-    await expect(down.approve(original.id, { onlyPending: true, current: "unless-older" })).rejects.toBeInstanceOf(KbobUnreachableError);
+    await expect(down.approve(original.id, job)).rejects.toBeInstanceOf(KbobUnreachableError);
     const state = await down.getState();
     expect(state.current).toBeNull();
     expect(state.versions.find((v) => v.id === original.id)?.status).toBe("pending");
     expect((await down.approve(original.id)).current).toBe(true);
   });
 
-  it("reports KBOB being down as KbobUnreachableError from the daily check, and tells Slack", async () => {
+  it("reports KBOB being down as KbobUnreachableError from the daily check", async () => {
     const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) });
     await expect(down.pipeline.check()).rejects.toBeInstanceOf(KbobUnreachableError);
     expect(down.events.at(-1)).toMatchObject({ kind: "failed", step: "check", error: expect.stringContaining("503") });
@@ -534,17 +504,7 @@ describe("KBOB update path", () => {
     expect(error instanceof KbobUnreachableError).toBe(unreachable);
   });
 
-  it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {
-    const { record } = await ctx.pipeline.check();
-    await fileStore(ctx.dir).tryLock(); // never released
-    let waited = 0;
-    const reply = await decideFromSlack(ctx.pipeline, record.id, true, "ana", async (ms) => void (waited += ms));
-    expect(reply.text).toMatch(/Try again/);
-    // 20 s of waiting + up to 20 s checking KBOB + 5 s notify + 5 s reply, with room for KV.
-    expect(waited).toBeLessThanOrEqual(20_000);
-  });
-
-  it("tells Slack about a same-label file that a concurrent check stored first", async () => {
+  it("flags a same-label file that a concurrent check stored first", async () => {
     // A downloads the original and stalls before writing; B stores the replacement meanwhile.
     const { pipeline: stalled, events, atWrite, release } = stalledAtWrite(ctx.dir);
     const a = stalled.check();
@@ -567,25 +527,105 @@ describe("KBOB update path", () => {
     expect((await pipeline.reject(record.id)).status).toBe("rejected");
   });
 
-  it("keeps current on the newer release when Slack approves it and then an older backfill", async () => {
+  it("keeps current on the newer release when the approval job approves it and then an older backfill", async () => {
     await ctx.pipeline.check(); // 9.0 pending
     const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record: backfill } = await pipeline.ingestVersion("8.02");
     const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
 
-    await pipeline.approve(nine.id, { onlyPending: true, current: "unless-older" });
-    const result = await pipeline.approve(backfill.id, { onlyPending: true, current: "unless-older" });
+    await pipeline.approve(nine.id, job);
+    const result = await pipeline.approve(backfill.id, job);
     expect(result.current).toBe(false);
     expect((await pipeline.getState()).current?.id).toBe(nine.id);
   });
 
-  it("approves a backfill from Slack without making it current", async () => {
+  it("offers a pending backfill for approval when KBOB's newest file is already decided", async () => {
+    await ctx.pipeline.check();
+    await ctx.pipeline.approve("9.0");
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
+    const { record: backfill } = await pipeline.ingestVersion("8.02");
+
+    const offered = await pipeline.check();
+    expect(offered).toMatchObject({ status: "awaiting-approval", record: { id: backfill.id }, changes: { against: (await pipeline.getState()).current!.id } });
+    expect(offered.warnings).toHaveLength(backfill.warnings);
+    await pipeline.reject(backfill.id);
+    expect((await pipeline.check()).status).toBe("up-to-date");
+  });
+
+  it.each(["not json", "{}"])("says so when a pending record offered again cannot be reloaded (%s)", async (stored) => {
+    await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    const { record } = await later.check();
+    writeFileSync(path.join(ctx.dir, record.datasetUrl.replace(/^file:\/\//, "")), stored);
+
+    const offered = await later.check();
+    expect(offered.status).toBe("awaiting-approval");
+    expect(offered.warnings).toEqual([`Could not reload ${record.id}; its warnings and changes are missing here.`]);
+  });
+
+  it("reloads the warnings of a pending record another check stored first", async () => {
+    const store = fileStore(ctx.dir);
+    const lost = createKbobPipeline({
+      store: { ...store, addRecord: async (record) => (await store.addRecord(record)) && false },
+      fetch: fakeFetch(),
+      notify: async () => {},
+    });
+    const result = await lost.check();
+    expect(result.status).toBe("awaiting-approval");
+    expect(result.warnings).toHaveLength(result.record.warnings);
+    expect(result.warnings).not.toHaveLength(0);
+  });
+
+  it("offers nothing when the check fails, even with a record pending", async () => {
+    await ctx.pipeline.check();
+    await expect(setupDown().check()).rejects.toBeInstanceOf(KbobUnreachableError);
+    // KBOB's newest file is broken: it declares 8.02 under the 9.0 link.
+    await expect(setup({ [V9_URL]: V9_AS_802 }, ctx.dir).pipeline.check()).rejects.toThrow(/declares version 8.02/);
+  });
+
+  it.each([
+    ["cannot read", "not json", "Could not read"],
+    ["cannot use", "{}", "Could not read"],
+    ["cannot compare against", JSON.stringify({ materials: [null], warnings: [] }), "Could not compare against"],
+  ])("names the current dataset when it %s it", async (_, stored, says) => {
+    const { record: current } = await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    writeFileSync(path.join(ctx.dir, current.datasetUrl.replace(/^file:\/\//, "")), stored);
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    const note = says === "Could not read" ? `Could not read ${current.id} to compare against; changes are missing here.` : `Could not compare against ${current.id}; changes are missing here.`;
+
+    for (const result of [await later.check(), await later.check()]) {
+      expect(result.changes).toBeUndefined();
+      expect(result.warnings[0]).toBe(note);
+      expect(result.warnings).toHaveLength(result.record.warnings + 1);
+    }
+  });
+
+  it("does not offer a pending file after a later file under its label was rejected", async () => {
+    await ctx.pipeline.check();
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z").pipeline;
+    const { record: reupload } = await later.check();
+    await later.reject(reupload.id);
+
+    expect((await later.check()).status).toBe("rejected-before");
+  });
+
+  it("does not offer a pending file whose label already has an approved one", async () => {
+    const { record: first } = await ctx.pipeline.check();
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z").pipeline;
+    const { record: second } = await later.check();
+    await later.approve(second.id);
+
+    expect(await later.check()).toMatchObject({ status: "up-to-date", record: { id: second.id } });
+    expect((await later.getState()).versions.find((v) => v.id === first.id)?.status).toBe("pending");
+  });
+
+  it("approves a backfill through the approval job without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
     const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record } = await pipeline.ingestVersion("8.02");
 
-    const result = await pipeline.approve(record.id, { onlyPending: true, current: "unless-older" });
+    const result = await pipeline.approve(record.id, job);
     expect(result.current).toBe(false);
     expect((await pipeline.getState()).current?.version).toBe("9.0");
     expect((await pipeline.getDataset("8.02"))!.source.version).toBe("8.02");
@@ -650,7 +690,7 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.getDataset())!.ingestedAt).toBe(record.ingestedAt);
   });
 
-  it("leaves a Slack approval whose write failed pending, so the same button can retry", async () => {
+  it("leaves an approval whose write failed pending, so the job can be re-run", async () => {
     const { record } = await ctx.pipeline.check();
     const store = fileStore(ctx.dir);
     let failOnce = true;
@@ -668,58 +708,27 @@ describe("KBOB update path", () => {
       fetch: fakeFetch(),
       notify: async () => {},
     });
-    const slackApprove = () => flaky.approve(record.id, { onlyPending: true, current: "unless-older" });
-    await expect(slackApprove()).rejects.toThrow(/KV write/);
+    const jobApprove = () => flaky.approve(record.id, job);
+    await expect(jobApprove()).rejects.toThrow(/KV write/);
     expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
     expect((await ctx.pipeline.getState()).current).toBeNull();
 
-    expect((await slackApprove()).current).toBe(true);
+    expect((await jobApprove()).current).toBe(true);
     expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
-  });
-
-  it("answers a repeated Slack click without crediting the clicker", async () => {
-    const { record } = await ctx.pipeline.check();
-    expect((await decideFromSlack(ctx.pipeline, record.id, true, "ana")).text).toBe("KBOB 9.0 approved by ana. It is now current.");
-    // Lost reply, double click, or someone approved elsewhere: same answer.
-    expect(await decideFromSlack(ctx.pipeline, record.id, true, "bob")).toEqual({
-      replace_original: true,
-      text: "KBOB 9.0 is already approved. It is current.",
-    });
-    // Reject on an approved record is a real conflict, not a repeat.
-    expect(await decideFromSlack(ctx.pipeline, record.id, false, "bob")).toMatchObject({ replace_original: false });
   });
 
   it("says 'already' even when a dead holder still has the lock", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.reject(record.id);
     await fileStore(ctx.dir).tryLock(); // never released
-    const reply = await decideFromSlack(ctx.pipeline, record.id, false, "bob", async () => {});
-    expect(reply).toEqual({ replace_original: true, text: "KBOB 9.0 is already rejected." });
+    await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/already rejected/);
   });
 
-  it("decides two simultaneous Slack clicks once", async () => {
+  it("decides two simultaneous rejects once", async () => {
     const { record } = await ctx.pipeline.check();
-    const fast = () => new Promise<void>((r) => setTimeout(r, 5));
-    const replies = await Promise.all(
-      ["ana", "bob"].map((who) => decideFromSlack(ctx.pipeline, record.id, false, who, fast)),
-    );
+    const results = await Promise.allSettled([1, 2].map(() => ctx.pipeline.reject(record.id, { onlyPending: true })));
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(ctx.events.filter((e) => e.kind === "rejected")).toHaveLength(1);
-    expect(replies.map((r) => r.text.replace(/ by (ana|bob)/, " by X")).sort()).toEqual([
-      "KBOB 9.0 is already rejected.",
-      "KBOB 9.0 rejected by X.",
-    ]);
-  });
-
-  it("answers a click that lands while another decision holds the lock, once that one is done", async () => {
-    const { record } = await ctx.pipeline.check();
-    const store = fileStore(ctx.dir);
-    const held = (await store.tryLock())!; // ana's click is mid-decision
-    const bob = decideFromSlack(ctx.pipeline, record.id, false, "bob", async () => {
-      // While bob waits, ana's reject finishes and releases the lock.
-      await store.putRecord({ ...record, status: "rejected" });
-      await store.unlock(held);
-    });
-    expect(await bob).toEqual({ replace_original: true, text: "KBOB 9.0 is already rejected." });
   });
 
   it("refuses unknown versions, even while the decision lock is held", async () => {

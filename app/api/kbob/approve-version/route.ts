@@ -6,29 +6,37 @@ import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
 // LOCK_TTL_S (store.ts) is sized to this bound.
 export const maxDuration = 60;
 /**
- * POST { action: "approve" | "reject", version, current?: boolean }
- * Same effect as the Slack buttons. Approving an older stored version is a rollback;
- * `current: false` publishes it without making it current. An approve answer's `superseded` says another file
- * answers for the label; `replaced` is always false here (only Slack asks KBOB).
+ * POST { action: "approve" | "reject", version, current?: boolean | "unless-older", onlyPending?: boolean }
+ * Options and answer (`superseded`, `replaced`) as in `kbob().approve`. The GitHub approval job sends
+ * `current: "unless-older", onlyPending: true`.
  */
 export async function POST(request: Request) {
   if (!hasAdminKey(request)) return unauthorized();
-  const { action, version, current } = ((await request.json().catch(() => null)) ?? {}) as {
+  const { action, version, current, onlyPending } = ((await request.json().catch(() => null)) ?? {}) as {
     action?: string;
     version?: string;
     current?: unknown;
+    onlyPending?: unknown;
   };
-  if ((action !== "approve" && action !== "reject") || typeof version !== "string" || (current !== undefined && typeof current !== "boolean")) {
+  if (
+    (action !== "approve" && action !== "reject") ||
+    typeof version !== "string" ||
+    (current !== undefined && typeof current !== "boolean" && current !== "unless-older") ||
+    (onlyPending !== undefined && typeof onlyPending !== "boolean")
+  ) {
     return NextResponse.json(
-      { error: 'Body must be { action: "approve" | "reject", version: string, current?: boolean }' },
+      {
+        error:
+          'Body must be { action: "approve" | "reject", version: string, current?: boolean | "unless-older", onlyPending?: boolean }',
+      },
       { status: 400 },
     );
   }
   try {
     const result =
       action === "approve"
-        ? await kbob().approve(version, { current })
-        : { record: await kbob().reject(version), current: false };
+        ? await kbob().approve(version, { current, onlyPending })
+        : { record: await kbob().reject(version, { onlyPending }), current: false };
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     return errorResponse(error);
