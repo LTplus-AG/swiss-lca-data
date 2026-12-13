@@ -20,6 +20,9 @@ export type VersionRecord = {
   datasetUrl: string;
 };
 
+/** The current record, and the one current before it (served while `id` is not approved yet). */
+export type CurrentPointer = { id: string; previous: string | null };
+
 /**
  * Where datasets, version records and the current pointer live. Datasets are
  * written once and never changed. Each record and the pointer are separate
@@ -30,18 +33,18 @@ export interface KbobStore {
   /** Store a new record. False, and nothing written, when the id already exists. */
   addRecord(record: VersionRecord): Promise<boolean>;
   putRecord(record: VersionRecord): Promise<void>;
-  /** Id of the current record. */
-  getCurrent(): Promise<string | null>;
-  setCurrent(id: string): Promise<void>;
+  getCurrent(): Promise<CurrentPointer | null>;
+  setCurrent(pointer: CurrentPointer): Promise<void>;
   putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
   /**
-   * One approve or reject at a time. False when another holds the lock. It
-   * expires after LOCK_TTL_S, so a crashed holder cannot block decisions.
+   * One approve or reject at a time. Returns a token, or null when another
+   * holds the lock. It expires after LOCK_TTL_S, so a crashed holder cannot
+   * block decisions; unlock only releases the lock if the token still owns it.
    */
-  tryLock(): Promise<boolean>;
-  unlock(): Promise<void>;
+  tryLock(): Promise<string | null>;
+  unlock(token: string): Promise<void>;
 }
 
 const LOCK_TTL_S = 30;
@@ -83,19 +86,27 @@ export function fileStore(dir: string): KbobStore {
       return records.filter((r): r is VersionRecord => r !== null);
     },
     async addRecord(record) {
+      // Complete temp file, then link: link never replaces an existing file.
       const p = file("records", `${record.id}.json`);
       await fs.mkdir(path.dirname(p), { recursive: true });
+      const tmp = `${p}.${randomUUID()}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(record));
       try {
-        await fs.writeFile(p, JSON.stringify(record), { flag: "wx" });
+        await fs.link(tmp, p);
         return true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
         throw error;
+      } finally {
+        await fs.rm(tmp, { force: true });
       }
     },
     putRecord: (record) => writeJson(file("records", `${record.id}.json`), record),
-    getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
-    setCurrent: (id) => writeJson(file("current.json"), { id }),
+    getCurrent: async () => {
+      const pointer = await readJson<{ id: string; previous?: string | null }>(file("current.json"));
+      return pointer && { id: pointer.id, previous: pointer.previous ?? null };
+    },
+    setCurrent: (pointer) => writeJson(file("current.json"), pointer),
     async putDataset(dataset, legacy) {
       const key = datasetKey(dataset);
       await writeJson(file(key, "dataset.json"), dataset);
@@ -108,15 +119,18 @@ export function fileStore(dir: string): KbobStore {
       await fs.mkdir(dir, { recursive: true });
       const stat = await fs.stat(lockFile).catch(() => null);
       if (stat && Date.now() - stat.mtimeMs > LOCK_TTL_S * 1000) await fs.rm(lockFile, { force: true });
+      const token = randomUUID();
       try {
-        await fs.writeFile(lockFile, String(process.pid), { flag: "wx" });
-        return true;
+        await fs.writeFile(lockFile, token, { flag: "wx" });
+        return token;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
         throw error;
       }
     },
-    unlock: () => fs.rm(lockFile, { force: true }),
+    async unlock(token) {
+      if ((await fs.readFile(lockFile, "utf8").catch(() => null)) === token) await fs.rm(lockFile, { force: true });
+    },
   };
 }
 
@@ -157,10 +171,11 @@ export function vercelStore(): KbobStore {
       await (await kv()).hset(RECORDS_KEY, { [record.id]: record });
     },
     async getCurrent() {
-      return (await kv()).get<string>(CURRENT_KEY);
+      const pointer = await (await kv()).get<CurrentPointer | string>(CURRENT_KEY);
+      return typeof pointer === "string" ? { id: pointer, previous: null } : pointer;
     },
-    async setCurrent(id) {
-      await (await kv()).set(CURRENT_KEY, id);
+    async setCurrent(pointer) {
+      await (await kv()).set(CURRENT_KEY, pointer);
     },
     async putDataset(dataset, legacy) {
       const { put } = await import("@vercel/blob");
@@ -180,10 +195,13 @@ export function vercelStore(): KbobStore {
     getDataset: (record) => fetchJson<KbobDataset>(record.datasetUrl),
     getLegacy: (record) => fetchJson<LegacyMaterial[]>(legacyUrl(record)),
     async tryLock() {
-      return (await (await kv()).set(LOCK_KEY, Date.now(), { nx: true, ex: LOCK_TTL_S })) === "OK";
+      const token = randomUUID();
+      return (await (await kv()).set(LOCK_KEY, token, { nx: true, ex: LOCK_TTL_S })) === "OK" ? token : null;
     },
-    async unlock() {
-      await (await kv()).del(LOCK_KEY);
+    async unlock(token) {
+      // Get then del is not atomic, but a holder only gets here well inside the TTL.
+      const store = await kv();
+      if ((await store.get<string>(LOCK_KEY)) === token) await store.del(LOCK_KEY);
     },
   };
 }
