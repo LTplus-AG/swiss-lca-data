@@ -80,11 +80,12 @@ case "${1:-}" in
   approve)
     id=$(record_id "${2:-}")
     res=$(decide approve "$id")
-    jq -r '"## Approved `\(.record.id)`\n\n" +
-      (if .current and .superseded then "It is now current, though KBOB no longer serves this file under \(.record.version)."
-       elif .current then "It is now current."
-       elif .superseded then "KBOB no longer serves this file under \(.record.version), so current is unchanged."
-       else "Published as an older version; current is unchanged." end)' <<<"$res" >>"$summary"
+    jq -r '(if .replaced then "KBOB no longer serves this file under \(.record.version)"
+            else "another approved file answers for \(.record.version)" end) as $why |
+      "## Approved `\(.record.id)`\n\n" +
+      (if .superseded | not then (if .current then "It is now current." else "Published as an older version; current is unchanged." end)
+       elif .current then "It is now current, though \($why)."
+       else "Published, but \($why); current is unchanged." end)' <<<"$res" >>"$summary"
     ;;
   reject)
     id=$(record_id "${2:-}")
