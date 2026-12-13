@@ -220,8 +220,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
   async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
     try {
-      // Bounded: the check runs inside the route's 60 s limit, after the download and the parse.
-      const before = await Promise.race([store.getDataset(current), new Promise<null>((resolve) => setTimeout(resolve, 10_000, null))]);
+      const before = await store.getDataset(current); // vercelStore caps this read at 15 s
       return before && compareMaterials(current.id, before.materials, materials);
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);
@@ -306,8 +305,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       reportFailure("check", async (): Promise<CheckResult> => {
         const result = await ingest((await listPublications())[0]);
         if (result.record.status === "pending") return result;
-        const pending = newest((await getState()).versions, "pending");
-        return pending ? { status: "awaiting-approval", record: pending, warnings: [] } : result;
+        const state = await getState();
+        const pending = newest(state.versions, "pending");
+        return pending ? { ...knownResult(state, pending), warnings: [] } : result;
       }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
