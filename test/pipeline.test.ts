@@ -146,7 +146,8 @@ describe("KBOB update path", () => {
     expect(result.record.id).not.toBe(approved.id);
     expect(later.events.at(-1)).toMatchObject({ kind: "pending", replacesSameLabel: true });
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(approved.sha256);
-    expect((await later.pipeline.check()).status).toBe("awaiting-approval");
+    // Offered again the next day, with what the reviewer needs to decide.
+    expect(await later.pipeline.check()).toMatchObject({ status: "awaiting-approval", changes: { against: approved.id }, warnings: result.warnings });
 
     await later.pipeline.approve("9.0"); // a label acts on the pending record, not the current one
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(result.record.sha256);
@@ -543,9 +544,20 @@ describe("KBOB update path", () => {
     const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
     const { record: backfill } = await pipeline.ingestVersion("8.02");
 
-    expect(await pipeline.check()).toMatchObject({ status: "awaiting-approval", record: { id: backfill.id } });
+    const offered = await pipeline.check();
+    expect(offered).toMatchObject({ status: "awaiting-approval", record: { id: backfill.id }, changes: { against: (await pipeline.getState()).current!.id } });
+    expect(offered.warnings).toHaveLength(backfill.warnings);
     await pipeline.reject(backfill.id);
     expect((await pipeline.check()).status).toBe("up-to-date");
+  });
+
+  it("does not offer a pending file after a later file under its label was rejected", async () => {
+    await ctx.pipeline.check();
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z").pipeline;
+    const { record: reupload } = await later.check();
+    await later.reject(reupload.id);
+
+    expect((await later.check()).status).toBe("rejected-before");
   });
 
   it("does not offer a pending file whose label already has an approved one", async () => {

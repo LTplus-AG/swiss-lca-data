@@ -27,7 +27,9 @@ export type CheckResult = {
     | "rejected-before"
     | "approved-not-current";
   record: VersionRecord;
-  /** Only for a file stored by this call, when a version is current to compare against. */
+  /** The parse warnings of a pending record; empty for a decided one. */
+  warnings: string[];
+  /** For a pending record, when a version is current to compare against. */
   changes?: DatasetChanges;
 };
 
@@ -153,11 +155,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   function knownResult(state: KbobState, known: VersionRecord): CheckResult {
-    return { status: known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status], record: known };
+    return { status: known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status], record: known, warnings: [] };
   }
 
   /** Download, then parse, validate and store as pending, unless this exact file is known. */
-  async function ingest(publication: Publication): Promise<CheckResult & { warnings: string[] }> {
+  async function ingest(publication: Publication): Promise<CheckResult> {
     // Stamped before the download: the moment KBOB served these bytes. A slow download of a file
     // KBOB has since replaced then still sorts before the replacement.
     const ingestedAt = now().toISOString();
@@ -165,7 +167,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const id = recordId(publication.version, sha256);
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
-    if (known) return { ...knownResult(state, known), warnings: [] };
+    if (known) return known.status === "pending" ? offer(state, known) : knownResult(state, known);
 
     const { version, materials, legacy, warnings } = parseKbobWorkbook(bytes);
     // The link text names the label; the file must agree, or the wrong release goes out under it.
@@ -207,7 +209,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (!(await store.addRecord(record))) {
       // A concurrent check stored this file first and may already have a decision. Keep it.
       const latest = await getState();
-      return { ...knownResult(latest, latest.versions.find((v) => v.id === id)!), warnings: [] };
+      return knownResult(latest, latest.versions.find((v) => v.id === id)!);
     }
     // Read again: a concurrent check may have stored another file under this label meanwhile.
     const latest = await getState();
@@ -215,6 +217,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     await notify({ kind: "pending", record, warnings, previous: latest.current, replacesSameLabel });
     const changes = latest.current ? await changesAgainst(latest.current, materials) : null;
     return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings, ...(changes && { changes }) };
+  }
+
+  /** A pending record offered again: reload its warnings and changes, so every approve run shows them. */
+  async function offer(state: KbobState, record: VersionRecord): Promise<CheckResult> {
+    const dataset = await store.getDataset(record).catch((error) => {
+      console.error(`[kbob] could not reload ${record.id}`, error);
+      return null;
+    });
+    const changes = dataset && state.current ? await changesAgainst(state.current, dataset.materials) : null;
+    return { ...knownResult(state, record), warnings: dataset?.warnings ?? [], ...(changes && { changes }) };
   }
 
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
@@ -300,8 +312,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     /**
      * Daily check: store the newest KBOB file as pending, unless it is already known. When that file
      * is decided, the newest pending record of a label with nothing approved (a backfill) is offered
-     * instead. A pending file under an approved label is offered only while it is KBOB's newest file:
-     * ingest order cannot tell a replacement from a replaced file. After that, an admin approves it.
+     * instead, unless a later file was ingested under its label (KBOB likely withdrew it). A pending
+     * file under an approved label is offered only while it is KBOB's newest file: ingest order cannot
+     * tell a replacement from a replaced file. After that, an admin approves it. A check that fails
+     * (KBOB down, or its newest file broken) offers nothing.
      */
     check: () =>
       reportFailure("check", async (): Promise<CheckResult> => {
@@ -309,8 +323,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         if (result.record.status === "pending") return result;
         const state = await getState();
         const approvedLabels = new Set(state.versions.filter((v) => v.status === "approved").map((v) => v.version));
-        const pending = newest(state.versions.filter((v) => !approvedLabels.has(v.version)), "pending");
-        return pending ? { ...knownResult(state, pending), warnings: [] } : result;
+        const laterSibling = (v: VersionRecord) =>
+          state.versions.some((o) => o.version === v.version && o.id !== v.id && o.ingestedAt > v.ingestedAt);
+        const pending = newest(state.versions.filter((v) => !approvedLabels.has(v.version) && !laterSibling(v)), "pending");
+        return pending ? offer(state, pending) : result;
       }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */

@@ -109,7 +109,7 @@ Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 2. **approve** waits in the `kbob-approval` environment. GitHub notifies the required reviewers (email, web, mobile app). *Approve and deploy* publishes exactly the record the check stored; *Reject* leaves it pending, and the next morning asks again. A newer run replaces a waiting one.
 3. To reject a file for good, run the workflow by hand with the record id (`9.0-9ae2dfecbbc1`) as the `reject` input. That also needs a reviewer.
 
-When KBOB's newest file is already decided, the check offers the newest pending record of a label with nothing approved (a backfill) instead. A failed check fails the run, and GitHub emails about failed scheduled runs. GitHub disables scheduled workflows after 60 days without repository activity and emails first; re-enable it on the Actions tab. All steps are in `scripts/kbob-gh.sh`, which runs the same way locally.
+When KBOB's newest file is already decided, the check offers the newest pending record of a label with nothing approved (a backfill) instead, unless a later file came in under that label. A failed check fails the run and offers nothing, and GitHub emails about failed scheduled runs. GitHub disables scheduled workflows after 60 days without repository activity and emails first; re-enable it on the Actions tab. All steps are in `scripts/kbob-gh.sh`, which runs the same way locally.
 
 Setup, once:
 
