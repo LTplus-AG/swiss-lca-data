@@ -85,10 +85,10 @@ interface DocumentationSection {
   description?: Array<{ title: string; content: string }>; // Make description optional
 }
 
-// Define METRIC_OPTIONS before it's used in API_ENDPOINTS
 /** Read-key header for the page's own API calls; empty when no key is configured. */
 const authHeaders: Record<string, string> = clientConfig.API_KEY ? { Authorization: `Bearer ${clientConfig.API_KEY}` } : {};
 
+// Define METRIC_OPTIONS before it's used in API_ENDPOINTS
 const METRIC_OPTIONS = [
   { label: "UBP Total", value: "ubp21Total" },
   { label: "UBP Production", value: "ubp21Production" },

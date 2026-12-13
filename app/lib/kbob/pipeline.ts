@@ -74,10 +74,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   async function getState(): Promise<KbobState> {
     const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
-    // Only an approved record can be current. If a racing reject lands after an approve's
-    // setCurrent, this fails closed: reads error until someone approves again, rather than
-    // serving the rejected file.
-    return { current: versions.find((v) => v.id === currentId && v.status === "approved") ?? null, versions };
+    const pointed = versions.find((v) => v.id === currentId) ?? null;
+    if (!pointed || pointed.status === "approved") return { current: pointed, versions };
+    // Only an approved record is ever served. If a racing reject landed after an approve's
+    // setCurrent, serve the newest approved record instead of the rejected file or nothing.
+    console.error(`[kbob] current points at ${pointed.status} record ${pointed.id}; serving the newest approved one`);
+    const approved = versions.filter((v) => v.status === "approved").sort(compareRecords);
+    return { current: approved.at(-1) ?? null, versions };
   }
 
   /** Record for a label or id. A label prefers the current record, then the newest ingest. */
@@ -216,7 +219,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       const { state, found } = await findForAction(ref, options.onlyPending);
       const record = { ...found, status: "approved" as const };
       const makeCurrent =
-        options.current === "unless-older" ? !state.current || !isOlder(found, state.current) : (options.current ?? true);
+        options.current === "unless-older"
+          ? !state.current || compareRecords(found, state.current) >= 0
+          : (options.current ?? true);
       await store.putRecord(record);
       if (makeCurrent) await store.setCurrent(record.id);
       const current = makeCurrent || record.id === state.current?.id;
@@ -226,6 +231,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
     async reject(ref: string, options: { onlyPending?: boolean } = {}) {
       const { state, found } = await findForAction(ref, options.onlyPending);
+      if (found.status === "rejected") throw new ConflictError(`${found.id} is already rejected.`);
       if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
       if (found.status === "approved" && found.id !== ref) {
         throw new ConflictError(`No pending KBOB version "${ref}". Use the record id (${found.id}) to unpublish it.`);
@@ -252,10 +258,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   };
 }
 
-/** Lower label, or the same label from an earlier ingest. */
-function isOlder(a: VersionRecord, b: VersionRecord) {
-  const byLabel = compareVersions(a.version, b.version);
-  return byLabel < 0 || (byLabel === 0 && a.ingestedAt < b.ingestedAt);
+/** Records ordered by label, then by ingest time within a label. */
+function compareRecords(a: VersionRecord, b: VersionRecord) {
+  return compareVersions(a.version, b.version) || a.ingestedAt.localeCompare(b.ingestedAt);
 }
 
 export class UnknownVersionError extends Error {

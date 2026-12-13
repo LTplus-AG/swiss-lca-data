@@ -135,13 +135,19 @@ describe("KBOB update path", () => {
     expect((await later.pipeline.getState()).current?.id).toBe(approved.id);
   });
 
-  it("never serves a rejected record, even if a racing reject lands after approve", async () => {
-    const { record } = await ctx.pipeline.check();
-    // A reject that read state before the approve, then wrote after it.
-    await ctx.pipeline.approve(record.id);
-    await fileStore(ctx.dir).putRecord({ ...record, status: "rejected" });
-    expect((await ctx.pipeline.getState()).current).toBeNull();
-    expect(await ctx.pipeline.getDataset()).toBeNull();
+  it("never serves a rejected record; after a racing reject it serves the newest approved one", async () => {
+    await ctx.pipeline.check();
+    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { record: older } = await pipeline.ingestVersion("8.02");
+    await pipeline.approve(older.id);
+    const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
+    // A reject that read state before the approve of 9.0, then wrote after it.
+    await pipeline.approve(nine.id);
+    await fileStore(ctx.dir).putRecord({ ...nine, status: "rejected" });
+
+    expect((await pipeline.getState()).current?.id).toBe(older.id);
+    expect((await pipeline.getDataset())!.source.version).toBe("8.02");
+    await expect(pipeline.reject(nine.id)).rejects.toThrow(/already rejected/);
   });
 
   it("does not let a stale Slack message replace current with an earlier upload of the same label", async () => {

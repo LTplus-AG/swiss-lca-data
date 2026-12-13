@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "kbob": "tsx --env-file-if-exists=.env.local scripts/kbob.ts"
+    "kbob": "tsx scripts/kbob.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.23.3",

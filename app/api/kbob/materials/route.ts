@@ -55,17 +55,9 @@ export async function GET(request: Request) {
     const loaded = await loadMaterials(version);
 
     if (!loaded) {
+      // Not an empty success: clients would cache an empty dataset as valid.
       return addCorsHeaders(
-        NextResponse.json({
-          success: true,
-          version: version || "current",
-          materials: [],
-          count: 0,
-          totalMaterials: 0,
-          totalPages: pageSizeParam === "all" ? 1 : 0,
-          currentPage: 1,
-          pageSize: pageSizeParam === "all" ? "all" : DEFAULT_PAGE_SIZE,
-        }),
+        NextResponse.json({ success: false, error: `Unknown or unpublished KBOB version "${version}".` }, { status: 404 }),
         request
       );
     }

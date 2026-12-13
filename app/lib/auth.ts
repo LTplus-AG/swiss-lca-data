@@ -1,4 +1,4 @@
-// Credential checks for the API. Plain JS so middleware (edge) and routes (node) share them.
+// Credential checks for the API. No Node-only APIs, so edge middleware and node routes share them.
 
 /** Constant-time string comparison. */
 export function safeEqual(a: string, b: string): boolean {

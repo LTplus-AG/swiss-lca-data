@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
 import { APPROVE_ACTION, REJECT_ACTION, replyToSlack, verifySlackRequest } from "@/lib/kbob/slack";
 
@@ -36,19 +36,24 @@ export async function POST(request: Request) {
   const ref: string = action.value;
   const approve = action.action_id === APPROVE_ACTION;
   const who = payload.user?.username ?? payload.user?.id ?? "someone";
-  let reply: { replace_original: boolean; text: string };
+  // Slack wants the ack within 3 seconds; the result goes to response_url.
+  after(async () => {
+    await replyToSlack(payload.response_url, await act(ref, approve, who));
+  });
+  return new NextResponse(null, { status: 200 });
+}
+
+async function act(ref: string, approve: boolean, who: string) {
   try {
     if (approve) {
       const { record, current } = await kbob().approve(ref, { onlyPending: true, current: "unless-older" });
       const note = current ? "It is now current." : "Published as an older version; current is unchanged.";
-      reply = { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${note}` };
+      return { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${note}` };
     } else {
       const record = await kbob().reject(ref, { onlyPending: true });
-      reply = { replace_original: true, text: `KBOB ${record.version} rejected by ${who}.` };
+      return { replace_original: true, text: `KBOB ${record.version} rejected by ${who}.` };
     }
   } catch (error) {
-    reply = { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${(error as Error).message}` };
+    return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${(error as Error).message}` };
   }
-  await replyToSlack(payload.response_url, reply);
-  return new NextResponse(null, { status: 200 });
 }
