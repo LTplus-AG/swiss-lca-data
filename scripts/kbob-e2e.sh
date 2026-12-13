@@ -62,7 +62,8 @@ pass "a second approval of $record is refused"
 
 # 4. Reject: an older release ingested by hand is offered by the next check, rejected by record id,
 #    and stays unpublished.
-older_label=$(KBOB_STORE_DIR="$store" npm run -s kbob -- publications | jq -r '.[1].version')
+older_label=$(KBOB_STORE_DIR="$store" npm run -s kbob -- publications | jq -r '.[1].version // empty') || fail "could not list KBOB publications"
+[[ -n $older_label ]] || fail "KBOB lists fewer than two publications"
 older=$(api /api/kbob/ingest -X POST -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
   --data "{\"version\":\"$older_label\"}" | jq -r .record.id)
 [[ $older == "$older_label"-* ]] || fail "could not ingest $older_label: $older"

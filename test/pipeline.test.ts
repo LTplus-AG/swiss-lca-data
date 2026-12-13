@@ -548,6 +548,16 @@ describe("KBOB update path", () => {
     expect((await pipeline.check()).status).toBe("up-to-date");
   });
 
+  it("does not offer a pending file whose label already has an approved one", async () => {
+    const { record: first } = await ctx.pipeline.check();
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z").pipeline;
+    const { record: second } = await later.check();
+    await later.approve(second.id);
+
+    expect(await later.check()).toMatchObject({ status: "up-to-date", record: { id: second.id } });
+    expect((await later.getState()).versions.find((v) => v.id === first.id)?.status).toBe("pending");
+  });
+
   it("approves a backfill through the approval job without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");

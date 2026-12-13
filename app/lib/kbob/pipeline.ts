@@ -220,7 +220,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
   async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
     try {
-      const before = await store.getDataset(current); // vercelStore caps this read at 15 s
+      // Bounded below the store's own 15 s: the check runs in the route's 60 s, after download and parse.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<null>((resolve) => (timer = setTimeout(resolve, 10_000, null)));
+      const before = await Promise.race([store.getDataset(current), timeout]).finally(() => clearTimeout(timer));
       return before && compareMaterials(current.id, before.materials, materials);
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);
@@ -299,14 +302,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
     /**
      * Daily check: store the newest KBOB file as pending, unless it is already known. When that file
-     * is decided, the newest other pending record (a backfill) is offered for approval instead.
+     * is decided, the newest pending record of a label with nothing approved (a backfill) is offered
+     * instead. A pending file under an approved label is a replaced one, and is not offered.
      */
     check: () =>
       reportFailure("check", async (): Promise<CheckResult> => {
         const result = await ingest((await listPublications())[0]);
         if (result.record.status === "pending") return result;
         const state = await getState();
-        const pending = newest(state.versions, "pending");
+        const approvedLabels = new Set(state.versions.filter((v) => v.status === "approved").map((v) => v.version));
+        const pending = newest(state.versions.filter((v) => !approvedLabels.has(v.version)), "pending");
         return pending ? { ...knownResult(state, pending), warnings: [] } : result;
       }),
 
