@@ -11,7 +11,10 @@ export async function POST(request: Request) {
   const { version } = ((await request.json().catch(() => null)) ?? {}) as { version?: string };
   try {
     if (typeof version !== "string") {
-      const available = (await kbob().listPublications()).map((p) => p.version);
+      const available = await kbob()
+        .listPublications()
+        .then((list) => list.map((p) => p.version))
+        .catch(() => undefined); // the 400 must not depend on kbob.admin.ch being up
       return NextResponse.json({ error: "Body must be { version: string }", available }, { status: 400 });
     }
     return NextResponse.json({ success: true, ...(await kbob().ingestVersion(version)) });

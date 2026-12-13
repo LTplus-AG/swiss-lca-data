@@ -29,8 +29,8 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Malformed payload" }, { status: 400 });
   }
-  const action = payload.actions?.[0];
-  if (payload.type !== "block_actions" || ![APPROVE_ACTION, REJECT_ACTION].includes(action?.action_id)) {
+  const action = payload?.actions?.[0];
+  if (payload?.type !== "block_actions" || ![APPROVE_ACTION, REJECT_ACTION].includes(action?.action_id)) {
     return new NextResponse(null, { status: 200 });
   }
   const ref: string = action.value;

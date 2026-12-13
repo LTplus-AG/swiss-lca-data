@@ -74,11 +74,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   async function getState(): Promise<KbobState> {
     const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
-    const pointed = versions.find((v) => v.id === currentId) ?? null;
-    if (!pointed || pointed.status === "approved") return { current: pointed, versions };
+    const pointed = versions.find((v) => v.id === currentId);
+    if (pointed?.status === "approved") return { current: pointed, versions };
+    if (!currentId) return { current: null, versions };
     // Only an approved record is ever served. If a racing reject landed after an approve's
-    // setCurrent, serve the newest approved record instead of the rejected file or nothing.
-    console.error(`[kbob] current points at ${pointed.status} record ${pointed.id}; serving the newest approved one`);
+    // setCurrent, or the pointer names a missing record, serve the newest approved one.
+    console.error(`[kbob] current points at ${pointed?.status ?? "missing"} record ${currentId}; serving the newest approved one`);
     const approved = versions.filter((v) => v.status === "approved").sort(compareRecords);
     return { current: approved.at(-1) ?? null, versions };
   }
@@ -104,6 +105,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
     if (known) {
+      if (known.status === "pending") {
+        // Remind on every check, so a lost Slack message does not leave a release waiting forever.
+        const replacesSameLabel = state.versions.some((v) => v.version === known.version && v.id !== known.id);
+        await notify({ kind: "pending", record: known, warnings: [], previous: state.current, replacesSameLabel });
+      }
       const status = known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status];
       return { status, record: known, warnings: [] };
     }
@@ -177,7 +183,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function resolve(ref: string): Promise<VersionRecord | null> {
     const state = await getState();
     if (ref === "current") return state.current;
-    // Pending and rejected datasets are never served.
+    // The API never serves pending or rejected datasets. (Their Blob URLs are public but unlisted.)
     return pick(state, ref, (v) => v.status === "approved");
   }
 

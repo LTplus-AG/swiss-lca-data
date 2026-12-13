@@ -67,12 +67,14 @@ describe("KBOB update path", () => {
     expect(ctx.events.map((e) => e.kind)).toEqual(["pending", "approved"]);
   });
 
-  it("does not ask twice for the same release", async () => {
+  it("stores a release once, reminds while it is pending, and stops once approved", async () => {
     await ctx.pipeline.check();
     expect((await ctx.pipeline.check()).status).toBe("awaiting-approval");
+    expect(ctx.events.filter((e) => e.kind === "pending")).toHaveLength(2); // the reminder
     await ctx.pipeline.approve("9.0");
     expect((await ctx.pipeline.check()).status).toBe("up-to-date");
-    expect(ctx.events.filter((e) => e.kind === "pending")).toHaveLength(1);
+    expect(ctx.events.filter((e) => e.kind === "pending")).toHaveLength(2);
+    expect((await ctx.pipeline.getState()).versions).toHaveLength(1);
   });
 
   it("does not propose a rejected release again", async () => {
@@ -148,6 +150,9 @@ describe("KBOB update path", () => {
     expect((await pipeline.getState()).current?.id).toBe(older.id);
     expect((await pipeline.getDataset())!.source.version).toBe("8.02");
     await expect(pipeline.reject(nine.id)).rejects.toThrow(/already rejected/);
+    // A pointer to a record that no longer exists falls back the same way.
+    await fileStore(ctx.dir).setCurrent("9.0-gone");
+    expect((await pipeline.getState()).current?.id).toBe(older.id);
   });
 
   it("does not let a stale Slack message replace current with an earlier upload of the same label", async () => {
