@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import type { Density, IndicatorValues, KbobMaterial, LegacyMaterial, Localized } from "./dataset";
-import { normalizeVersion } from "./publications";
+import { normalizeVersion, VERSION_RE } from "./publications";
 
 /** The file does not look like the KBOB layout this parser knows. Nothing is stored. */
 export class KbobLayoutError extends Error {
@@ -147,17 +147,17 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     }
 
     if (!group) throw new KbobLayoutError(`${line} has a UUID before any group heading.`);
+    // A lost heading would otherwise file a whole group under the one before it.
+    if (id && id.split(".")[0].padStart(2, "0") !== group.id) {
+      throw new KbobLayoutError(`${line} is under group ${group.id}. Is a group heading missing, or the ID wrong?`);
+    }
     const key = uuid.toLowerCase();
     if (seen.has(key)) {
       warnings.push(`${line}: UUID ${key} already used by ${seen.get(key)}. Kept the first, skipped this one.`);
       continue;
     }
     seen.set(key, line);
-    // A lost heading would otherwise file a whole group under the one before it.
     if (!id) warnings.push(`${line}: no ID, so its group ${group.id} is unchecked.`);
-    else if (id.split(".")[0].padStart(2, "0") !== group.id) {
-      throw new KbobLayoutError(`${line} is under group ${group.id}. Is a group heading missing, or the ID wrong?`);
-    }
 
     const unit = text(row[COL.unit]);
     const n = (col: number) => number(row[col], `${line} column ${col + 1}`, warnings);
@@ -201,7 +201,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
 /** Every release from 5.0 to 9.0 names itself in P1, e.g. "KBOB/ecobau-Liste 2022, Version 9.0". */
 function declaredVersion(titleRows: Row[]): string {
   for (const cell of titleRows.flat()) {
-    const match = /\bVersion\s+(\d+(?:\.\d+)*)(?![\w.])/i.exec(text(cell) ?? "");
+    const match = VERSION_RE.exec(text(cell) ?? "");
     if (match) return normalizeVersion(match[1]);
   }
   throw new KbobLayoutError('The file declares no version (no "Version x.y" above the header row).');

@@ -12,6 +12,7 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
     const declaring = (title: string) => parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = title))).version;
     expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6")).toBe("6.0");
     expect(declaring("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
+    expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6.")).toBe("6.0");
     expect(() => declaring("KBOB/ecobau-Liste 2022, Version 8.02a")).toThrow(/declares no version/);
   });
 

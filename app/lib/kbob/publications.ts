@@ -30,7 +30,7 @@ export function findPublications(html: string): Publication[] {
     if (!/\.xlsx(\?|$)/i.test(href)) return;
     const label = ($(el).attr("aria-label") || $(el).text()).replace(/\s+/g, " ").trim();
     if (!/Ökobilanzdaten im Baubereich/i.test(label)) return;
-    const version = label.match(/Version\s+(\d+(?:\.\d+)*)/i)?.[1];
+    const version = VERSION_RE.exec(label)?.[1];
     if (!version) return;
 
     const date = label.match(/(\d{1,2})\.\s*([A-Za-zäöüÄÖÜ]+)\s+(\d{4})/);
@@ -48,6 +48,9 @@ export function findPublications(html: string): Publication[] {
 }
 
 /** "6" -> "6.0", so the same release is never stored twice under two names. */
+/** "Version 8.02" in a link label or a workbook title; "Version 9.0." ends a sentence, "Version 9.0a" is no version. */
+export const VERSION_RE = /\bVersion\s+(\d+(?:\.\d+)*)(?!\w|\.\d)/i;
+
 export function normalizeVersion(version: string): string {
   return version.includes(".") ? version : `${version}.0`;
 }
