@@ -8,7 +8,7 @@ export const maxDuration = 60;
 /** POST { version: "8.02" } stores that KBOB release as pending. Approve it separately. */
 export async function POST(request: Request) {
   if (!hasAdminKey(request)) return unauthorized();
-  const { version } = (await request.json().catch(() => ({}))) as { version?: string };
+  const { version } = ((await request.json().catch(() => null)) ?? {}) as { version?: string };
   try {
     if (typeof version !== "string") {
       const available = (await kbob().listPublications()).map((p) => p.version);

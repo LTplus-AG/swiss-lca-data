@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import { clientConfig } from "@/lib/client-config";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -914,9 +915,7 @@ fetch('${fullUrl}', {
       const fullUrl = `${window.location.origin}${url}${queryParams ? `?${queryParams}` : ""
         }`;
 
-      // Get the first API key from Next.js env config
-      const apiKey = process.env.API_KEYS?.split(",")[0];
-      console.log("Using API key:", apiKey ? "Found" : "Not found"); // Debug log
+      const apiKey = clientConfig.API_KEY;
 
       const response = await fetch(fullUrl, {
         method: selectedEndpoint.method,

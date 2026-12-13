@@ -114,9 +114,10 @@ npm test
 
 ### First deploy of this store
 
-The store uses new keys (`kbob:v1:*` in KV, `kbob/v1/` in Blob) and does not read the old ones, so the read routes answer 500 until a version is approved. Right after deploying, with the production KV and Blob env vars loaded (`vercel env pull`):
+The store uses new keys (`kbob:v1:*` in KV, `kbob/v1/` in Blob) and does not read the old ones, so the read routes answer 500 until a version is approved. The old deployment never reads the new keys, so seed them **before** deploying:
 
 ```bash
+vercel env pull .env.local --environment=production   # the CLI loads .env.local
 npm run kbob -- check && npm run kbob -- approve 9.0
 for v in 8.02 8.0 7.0 6.2 6.0 5.0; do npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current; done
 ```

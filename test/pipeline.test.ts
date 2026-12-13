@@ -131,6 +131,21 @@ describe("KBOB update path", () => {
     expect((await later.pipeline.getState()).current?.id).toBe(approved.id);
   });
 
+  it("never serves a rejected record, even if a racing reject lands after approve", async () => {
+    const { record } = await ctx.pipeline.check();
+    // A reject that read state before the approve, then wrote after it.
+    await ctx.pipeline.approve(record.id);
+    await fileStore(ctx.dir).putRecord({ ...record, status: "rejected" });
+    expect((await ctx.pipeline.getState()).current).toBeNull();
+    expect(await ctx.pipeline.getDataset()).toBeNull();
+  });
+
+  it("refuses to reject a record an approve just made current", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id);
+    await expect(ctx.pipeline.reject(record.id)).rejects.toThrow(/is current/);
+  });
+
   it("approves a backfill from Slack without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");

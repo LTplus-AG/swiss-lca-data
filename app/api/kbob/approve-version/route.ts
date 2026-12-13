@@ -10,7 +10,7 @@ import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
  */
 export async function POST(request: Request) {
   if (!hasAdminKey(request)) return unauthorized();
-  const { action, version, current } = (await request.json().catch(() => ({}))) as {
+  const { action, version, current } = ((await request.json().catch(() => null)) ?? {}) as {
     action?: string;
     version?: string;
     current?: unknown;
