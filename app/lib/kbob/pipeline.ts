@@ -158,8 +158,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   /**
    * The record an approve/reject acts on, or throw. A label means its pending
-   * record, else (admin only) its approved one. A rejected record is only
-   * reachable by id, so a label can never bring back a file someone rejected.
+   * record, else (admin approve only; reject refuses it) its approved one. A
+   * rejected record is only reachable by id, so a label can never bring back a
+   * file someone rejected.
    */
   async function findForAction(ref: string, onlyPending = false) {
     const state = await getState();

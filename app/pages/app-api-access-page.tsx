@@ -86,6 +86,9 @@ interface DocumentationSection {
 }
 
 // Define METRIC_OPTIONS before it's used in API_ENDPOINTS
+/** Read-key header for the page's own API calls; empty when no key is configured. */
+const authHeaders: Record<string, string> = clientConfig.API_KEY ? { Authorization: `Bearer ${clientConfig.API_KEY}` } : {};
+
 const METRIC_OPTIONS = [
   { label: "UBP Total", value: "ubp21Total" },
   { label: "UBP Production", value: "ubp21Production" },
@@ -789,7 +792,7 @@ export default function ApiAccessPage() {
   useEffect(() => {
     const fetchVersions = async () => {
       try {
-        const response = await fetch("/api/kbob/versions", { headers: { Authorization: `Bearer ${clientConfig.API_KEY}` } });
+        const response = await fetch("/api/kbob/versions", { headers: authHeaders });
         const data = await response.json();
         if (data.versions) {
           const versionOptions = [
@@ -915,14 +918,9 @@ fetch('${fullUrl}', {
       const fullUrl = `${window.location.origin}${url}${queryParams ? `?${queryParams}` : ""
         }`;
 
-      const apiKey = clientConfig.API_KEY;
-
       const response = await fetch(fullUrl, {
         method: selectedEndpoint.method,
-        headers: {
-          "Content-Type": "application/json",
-          ...(apiKey && { "Authorization": `Bearer ${apiKey}` })
-        },
+        headers: { "Content-Type": "application/json", ...authHeaders },
       });
 
       const data = await response.json();
@@ -969,9 +967,7 @@ fetch('${fullUrl}', {
   const fetchRandomUUIDs = async (count: number = 2) => {
     try {
       const versionParam = params.version ? `?version=${params.version}` : "";
-      const response = await fetch(`/api/kbob/materials${versionParam}`, {
-        headers: { Authorization: `Bearer ${clientConfig.API_KEY}` },
-      });
+      const response = await fetch(`/api/kbob/materials${versionParam}`, { headers: authHeaders });
       const data = await response.json();
       if (data.success && data.materials.length >= count) {
         // Get 'count' number of different materials
