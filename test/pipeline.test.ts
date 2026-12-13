@@ -311,11 +311,7 @@ describe("KBOB update path", () => {
     expect(down.events.at(-1)).toMatchObject({ kind: "failed", step: "check", error: expect.stringContaining("503") });
   });
 
-  it("treats a permanent answer from KBOB (404) or a fault of ours as an error, not as 'unreachable'", async () => {
-    const gone = setup({ [V9_URL]: () => new Response("gone", { status: 404 }) });
-    const error = await gone.pipeline.check().catch((e) => e);
-    expect(error.message).toMatch(/returned 404/);
-    expect(error).not.toBeInstanceOf(KbobUnreachableError);
+  it("treats a fault of ours as an error, not as 'unreachable'", async () => {
     const broken = setup({
       [KBOB_PAGE_URL]: () => {
         throw new RangeError("our bug");
@@ -324,22 +320,23 @@ describe("KBOB update path", () => {
     await expect(broken.pipeline.check()).rejects.toBeInstanceOf(RangeError);
   });
 
-  const status = (code: number) => () => new Response("x", { status: code });
-  const unreachable: [string, () => Response | Promise<Response>, RegExp][] = [
+  it.each([
     ["a network failure", () => Promise.reject(new TypeError("fetch failed")), /failed: fetch failed/],
     ["a timeout", () => Promise.reject(new DOMException("timed out", "TimeoutError")), /failed: timed out/],
-    ...[408, 429, 500, 502, 503, 504, 522].map((code): [string, () => Response, RegExp] => [`status ${code}`, status(code), new RegExp(`returned ${code}`)]),
-  ];
-  it.each(unreachable)("counts %s as unreachable", async (_, failure, message) => {
+  ])("counts %s as unreachable", async (_, failure, message) => {
     const error = await setup({ [V9_URL]: failure }, ctx.dir).pipeline.check().catch((e) => e);
     expect(error).toBeInstanceOf(KbobUnreachableError);
     expect(error.message).toMatch(message);
   });
 
-  it.each([400, 403, 410, 501, 505])("counts status %i as an error, not as unreachable", async (code) => {
-    const error = await setup({ [V9_URL]: status(code) }, ctx.dir).pipeline.check().catch((e) => e);
-    expect(error.message).toMatch(new RegExp(`returned ${code}`));
-    expect(error).not.toBeInstanceOf(KbobUnreachableError);
+  it.each([
+    ...[408, 429, 500, 502, 503, 504, 522].map((code) => [code, true] as const),
+    ...[400, 403, 404, 410, 501, 505].map((code) => [code, false] as const),
+  ])("status %i counts as unreachable: %s", async (code, unreachable) => {
+    const answer = () => new Response("x", { status: code });
+    const error = await setup({ [V9_URL]: answer }, ctx.dir).pipeline.check().catch((e) => e);
+    expect(error.message).toMatch(`returned ${code}`);
+    expect(error instanceof KbobUnreachableError).toBe(unreachable);
   });
 
   it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {
