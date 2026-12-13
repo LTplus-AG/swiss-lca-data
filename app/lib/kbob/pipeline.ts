@@ -82,19 +82,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   async function getState(): Promise<KbobState> {
-    const [versions, pointer] = await Promise.all([store.listRecords(), store.getCurrent()]);
-    if (!pointer) return { current: null, versions };
-    const approved = (id: string | null) => versions.find((v) => v.id === id && v.status === "approved");
-    const pointed = approved(pointer.id);
-    if (pointed) return { current: pointed, versions };
-    // Only an approved record is ever served. The pointer can name one that is not: an approve
-    // between its two writes, one whose record write failed, or a record rejected or gone since.
-    // Keep serving what was current before it, else the newest approved record.
-    const status = versions.find((v) => v.id === pointer.id)?.status ?? "missing";
-    console.error(`[kbob] current points at ${status} record ${pointer.id}; serving the previous one`);
-    const fallback =
-      approved(pointer.previous) ?? versions.filter((v) => v.status === "approved").sort(compareRecords).at(-1) ?? null;
-    return { current: fallback, versions };
+    const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
+    if (!currentId) return { current: null, versions };
+    const pointed = versions.find((v) => v.id === currentId);
+    if (pointed?.status === "approved") return { current: pointed, versions };
+    // Only an approved record is ever served. Approve writes record and pointer atomically and
+    // reject refuses the current record, so this is a store edited by hand or a lost record.
+    console.error(`[kbob] current points at ${pointed?.status ?? "missing"} record ${currentId}; serving the newest approved one`);
+    return { current: newest(versions, "approved"), versions };
   }
 
   /** Record for a label or id. A label prefers the current record, then the newest ingest. */
@@ -222,16 +217,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     listPublications,
     getState,
 
-    /** One approved record per KBOB label (the one `?version=<label>` serves), newest version first. */
-    /** Also the newest pending record, from the same read, so one response never shows a record twice. */
+    /**
+     * One approved record per KBOB label (the one `?version=<label>` serves), newest version first,
+     * and the newest pending record from the same read, so one response never shows a record twice.
+     */
     async published(): Promise<{ current: VersionRecord | null; versions: VersionRecord[]; pending: VersionRecord | null }> {
       const state = await getState();
       const labels = [...new Set(state.versions.map((v) => v.version))].sort((a, b) => compareVersions(b, a));
       const versions = labels
         .map((label) => pick(state, label, (v) => v.status === "approved"))
         .filter((v): v is VersionRecord => v !== null);
-      const pending = state.versions.filter((v) => v.status === "pending").sort(compareRecords).at(-1) ?? null;
-      return { current: state.current, versions, pending };
+      return { current: state.current, versions, pending: newest(state.versions, "pending") };
     },
 
     /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
@@ -271,11 +267,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
           options.current === "unless-older"
             ? !state.current || compareRecords(found, state.current) >= 0
             : options.current !== false;
-        // Pointer first. getState never serves a pending record, so until the record says
-        // approved, reads keep serving the previous current; if the record write fails, it
-        // stays pending and the same Slack button can retry.
-        if (makeCurrent) await store.setCurrent({ id: record.id, previous: state.current?.id ?? null });
-        await store.putRecord(record);
+        // One atomic write: a failure leaves the record pending, so the same Slack button can retry.
+        await store.putRecord(record, makeCurrent);
         const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });
         return { record, current };
@@ -291,10 +284,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         }
         const record = { ...found, status: "rejected" as const };
         await store.putRecord(record);
-        // A failed promotion left the pointer on this record: point it back at what is served.
-        if (state.current && (await store.getCurrent())?.id === record.id) {
-          await store.setCurrent({ id: state.current.id, previous: null });
-        }
         await notify({ kind: "rejected", record });
         return record;
       }),
@@ -317,6 +306,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 function stored<T>(record: VersionRecord, file: T | null): T {
   if (file === null) throw new Error(`Stored files for approved record ${record.id} are missing.`);
   return file;
+}
+
+function newest(versions: VersionRecord[], status: VersionRecord["status"]) {
+  return versions.filter((v) => v.status === status).sort(compareRecords).at(-1) ?? null;
 }
 
 /** Records ordered by label, then by ingest time within a label. */

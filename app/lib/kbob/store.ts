@@ -20,9 +20,6 @@ export type VersionRecord = {
   datasetUrl: string;
 };
 
-/** The current record, and the one current before it (served while `id` is not approved yet). */
-export type CurrentPointer = { id: string; previous: string | null };
-
 /**
  * Where datasets, version records and the current pointer live. Datasets are
  * written once and never changed. Each record and the pointer are separate
@@ -32,9 +29,10 @@ export interface KbobStore {
   listRecords(): Promise<VersionRecord[]>;
   /** Store a new record. False, and nothing written, when the id already exists. */
   addRecord(record: VersionRecord): Promise<boolean>;
-  putRecord(record: VersionRecord): Promise<void>;
-  getCurrent(): Promise<CurrentPointer | null>;
-  setCurrent(pointer: CurrentPointer): Promise<void>;
+  /** Write a record; with `makeCurrent`, point current at it in the same atomic write. */
+  putRecord(record: VersionRecord, makeCurrent?: boolean): Promise<void>;
+  /** Id of the current record. */
+  getCurrent(): Promise<string | null>;
   putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
@@ -68,14 +66,15 @@ export function fileStore(dir: string): KbobStore {
       throw error;
     }
   };
-  // Write a temp file and rename it over the target, so a concurrent reader
-  // (local server while the CLI runs) never sees half a file.
-  const writeJson = async (p: string, value: unknown) => {
+  // Files are written to a temp name first, so a concurrent reader (local server
+  // while the CLI runs) never sees half a file.
+  const writeTemp = async (p: string, value: unknown) => {
     await fs.mkdir(path.dirname(p), { recursive: true });
     const tmp = `${p}.${randomUUID()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(value));
-    await fs.rename(tmp, p);
+    return tmp;
   };
+  const writeJson = async (p: string, value: unknown) => fs.rename(await writeTemp(p, value), p);
   const lockFile = file("decision.lock");
   const fromUrl = (url: string) => file(url.replace(/^file:\/\//, ""));
 
@@ -86,11 +85,9 @@ export function fileStore(dir: string): KbobStore {
       return records.filter((r): r is VersionRecord => r !== null);
     },
     async addRecord(record) {
-      // Complete temp file, then link: link never replaces an existing file.
+      // link, unlike rename, never replaces an existing file.
       const p = file("records", `${record.id}.json`);
-      await fs.mkdir(path.dirname(p), { recursive: true });
-      const tmp = `${p}.${randomUUID()}.tmp`;
-      await fs.writeFile(tmp, JSON.stringify(record));
+      const tmp = await writeTemp(p, record);
       try {
         await fs.link(tmp, p);
         return true;
@@ -101,12 +98,12 @@ export function fileStore(dir: string): KbobStore {
         await fs.rm(tmp, { force: true });
       }
     },
-    putRecord: (record) => writeJson(file("records", `${record.id}.json`), record),
-    getCurrent: async () => {
-      const pointer = await readJson<{ id: string; previous?: string | null }>(file("current.json"));
-      return pointer && { id: pointer.id, previous: pointer.previous ?? null };
+    // Two files, so not atomic; the local store has one operator and the decision lock.
+    async putRecord(record, makeCurrent) {
+      await writeJson(file("records", `${record.id}.json`), record);
+      if (makeCurrent) await writeJson(file("current.json"), { id: record.id });
     },
-    setCurrent: (pointer) => writeJson(file("current.json"), pointer),
+    getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
     async putDataset(dataset, legacy) {
       const key = datasetKey(dataset);
       await writeJson(file(key, "dataset.json"), dataset);
@@ -167,15 +164,13 @@ export function vercelStore(): KbobStore {
     async addRecord(record) {
       return (await (await kv()).hsetnx(RECORDS_KEY, record.id, record)) === 1;
     },
-    async putRecord(record) {
-      await (await kv()).hset(RECORDS_KEY, { [record.id]: record });
+    async putRecord(record, makeCurrent) {
+      const tx = (await kv()).multi().hset(RECORDS_KEY, { [record.id]: record });
+      if (makeCurrent) tx.set(CURRENT_KEY, record.id);
+      await tx.exec(); // MULTI/EXEC: both or neither
     },
     async getCurrent() {
-      const pointer = await (await kv()).get<CurrentPointer | string>(CURRENT_KEY);
-      return typeof pointer === "string" ? { id: pointer, previous: null } : pointer;
-    },
-    async setCurrent(pointer) {
-      await (await kv()).set(CURRENT_KEY, pointer);
+      return (await kv()).get<string>(CURRENT_KEY);
     },
     async putDataset(dataset, legacy) {
       const { put } = await import("@vercel/blob");

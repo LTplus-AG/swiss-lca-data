@@ -1,4 +1,4 @@
-import { mkdtempSync } from "fs";
+import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -168,7 +168,7 @@ describe("KBOB update path", () => {
     expect((await pipeline.getDataset())!.source.version).toBe("8.02");
     await expect(pipeline.reject(nine.id)).rejects.toThrow(/already rejected/);
     // A pointer to a record that no longer exists falls back the same way.
-    await fileStore(ctx.dir).setCurrent({ id: "9.0-gone", previous: null });
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: "9.0-gone" }));
     expect((await pipeline.getState()).current?.id).toBe(older.id);
   });
 
@@ -271,49 +271,31 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
   });
 
-  it.each(["setCurrent", "putRecord"] as const)(
-    "leaves a Slack approval whose %s write failed pending, so the same button can retry",
-    async (failing) => {
-      const { record } = await ctx.pipeline.check();
-      const store = fileStore(ctx.dir);
-      let failOnce = true;
-      const flaky = createKbobPipeline({
-        store: {
-          ...store,
-          [failing]: async (arg: never) => {
-            if (failOnce) throw ((failOnce = false), new Error("KV write failed"));
-            return (store[failing] as (a: never) => Promise<void>)(arg);
-          },
+  it("leaves a Slack approval whose write failed pending, so the same button can retry", async () => {
+    const { record } = await ctx.pipeline.check();
+    const store = fileStore(ctx.dir);
+    let failOnce = true;
+    const flaky = createKbobPipeline({
+      store: {
+        ...store,
+        putRecord: async (r, makeCurrent) => {
+          if (failOnce) {
+            failOnce = false;
+            throw new Error("KV write failed");
+          }
+          return store.putRecord(r, makeCurrent);
         },
-        fetch: fakeFetch({}),
-        notify: async () => {},
-      });
-      const slackApprove = () => flaky.approve(record.id, { onlyPending: true, current: "unless-older" });
-      await expect(slackApprove()).rejects.toThrow(/KV write/);
-      expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
-      expect(await ctx.pipeline.getDataset()).toBeNull(); // a pointer to a pending record serves nothing
+      },
+      fetch: fakeFetch({}),
+      notify: async () => {},
+    });
+    const slackApprove = () => flaky.approve(record.id, { onlyPending: true, current: "unless-older" });
+    await expect(slackApprove()).rejects.toThrow(/KV write/);
+    expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
+    expect((await ctx.pipeline.getState()).current).toBeNull();
 
-      expect((await slackApprove()).current).toBe(true);
-      expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
-    },
-  );
-
-  it("keeps serving the previous current, not the newest approved, while a promotion is incomplete", async () => {
-    await ctx.pipeline.check();
-    await ctx.pipeline.approve("9.0");
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
-    const { record: older } = await pipeline.ingestVersion("8.02");
-    await pipeline.approve(older.id); // rollback: 8.02 current, 9.0 still approved
-    const changed = Uint8Array.from(V9);
-    changed[changed.length - 10] ^= 0xff;
-    const later = setup({ [V9_URL]: changed }, ctx.dir, "2026-12-14T09:00:00Z");
-    const { record: upload } = await later.pipeline.check();
-    // An approve of the new upload that wrote the pointer, then failed to write the record.
-    await fileStore(ctx.dir).setCurrent({ id: upload.id, previous: older.id });
-
-    expect((await later.pipeline.getState()).current?.id).toBe(older.id);
-    await later.pipeline.reject(upload.id, { onlyPending: true });
-    expect(await fileStore(ctx.dir).getCurrent()).toEqual({ id: older.id, previous: null });
+    expect((await slackApprove()).current).toBe(true);
+    expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
   });
 
   it("refuses unknown versions", async () => {
