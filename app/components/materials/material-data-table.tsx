@@ -221,11 +221,13 @@ export function MaterialsTableComponent() {
     try {
       setLoading(true);
       const pageSizeParam = pageSize === "All" ? "all" : pageSize;
-      const searchQuery = searchTerm ? `&search=${searchTerm}` : "";
-      const versionParam = selectedVersion && selectedVersion !== "current" ? `&version=${selectedVersion}` : "";
+      const searchQuery = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : "";
+      const versionParam =
+        selectedVersion && selectedVersion !== "current" ? `&version=${encodeURIComponent(selectedVersion)}` : "";
 
       const response = await fetch(
-        `/api/kbob/materials?page=${currentPage}&pageSize=${pageSizeParam}${searchQuery}${versionParam}`);
+        `/api/kbob/materials?page=${currentPage}&pageSize=${pageSizeParam}${searchQuery}${versionParam}`,
+      );
       const data = await response.json();
 
       if (data.success) {
