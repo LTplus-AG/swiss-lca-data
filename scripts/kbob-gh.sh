@@ -5,7 +5,7 @@
 #   KBOB_API=http://localhost:3000 ADMIN_KEY=...   scripts/kbob-gh.sh approve 9.0-9ae2dfecbbc1
 #   KBOB_API=http://localhost:3000 ADMIN_KEY=...   scripts/kbob-gh.sh reject  9.0-9ae2dfecbbc1
 #
-# `check` writes `status` and `record` to $GITHUB_OUTPUT (stdout locally) and a summary for the
+# `check` writes `status`, `record` and `needs_approval` to $GITHUB_OUTPUT (stdout locally) and a summary for the
 # reviewer to $GITHUB_STEP_SUMMARY (stderr locally). Needs curl and jq.
 set -euo pipefail
 
@@ -33,23 +33,13 @@ record_id() {
   echo "$1"
 }
 
-# decide ACTION RECORD: approve or reject one pending record. Retries while another decision holds the lock.
+# decide ACTION RECORD: approve or reject one pending record. A refusal (busy, KBOB down) fails the
+# job with the API's message; re-run it from GitHub.
 decide() {
   local body res
-  body=$(jq -nc --arg a "$1" --arg v "$2" \
-    'if $a == "approve" then {action: $a, version: $v, current: "unless-older", onlyPending: true}
-     else {action: $a, version: $v, onlyPending: true} end')
-  for attempt in 1 2 3 4 5 6; do
-    if res=$(call POST /api/kbob/approve-version "${ADMIN_KEY:?ADMIN_KEY is not set}" "$body"); then
-      echo "$res"
-      return 0
-    fi
-    jq -e '.error | test("Try again")' <<<"$res" >/dev/null 2>&1 || { echo "$res" >&2; return 1; }
-    echo "Another decision is running (attempt $attempt), retrying in 10 s" >&2
-    sleep 10
-  done
-  echo "$res" >&2
-  return 1
+  body=$(jq -nc --arg a "$1" --arg v "$2" '{action: $a, version: $v, onlyPending: true} + (if $a == "approve" then {current: "unless-older"} else {} end)')
+  res=$(call POST /api/kbob/approve-version "${ADMIN_KEY:?ADMIN_KEY is not set}" "$body") || { echo "$res" >&2; return 1; }
+  echo "$res"
 }
 
 case "${1:-}" in
@@ -57,7 +47,8 @@ case "${1:-}" in
     res=$(call GET /api/cron/kbob "${CRON_SECRET:?CRON_SECRET is not set}") || { echo "$res" >&2; exit 1; }
     status=$(jq -r .status <<<"$res")
     record=$(jq -r .record.id <<<"$res")
-    { echo "status=$status"; echo "record=$record"; } >>"$output"
+    case $status in new-version | source-changed | awaiting-approval) needs_approval=true ;; *) needs_approval=false ;; esac
+    { echo "status=$status"; echo "record=$record"; echo "needs_approval=$needs_approval"; } >>"$output"
     jq -r --arg api "$api" '
       def next:
         {"new-version": "New KBOB release. Approve the **approve** job to publish it and make it current.",

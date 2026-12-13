@@ -17,26 +17,23 @@ export GITHUB_OUTPUT="$outputs"
 
 KBOB_STORE_DIR="$store" ADMIN_API_KEYS="$ADMIN_KEY" npx next start -p "$port" >"$log" 2>&1 &
 server=$!
-trap 'kill "$server" 2>/dev/null || true; rm -rf "$store" "$outputs"' EXIT
+trap 'kill "$server" 2>/dev/null || true; rm -rf "$store" "$outputs" "$log"' EXIT
 
 fail() { echo "FAIL: $*" >&2; echo "--- server log" >&2; tail -40 "$log" >&2; exit 1; }
 pass() { echo "ok: $*"; }
-gh_step() { scripts/kbob-gh.sh "$@"; }
 output() { grep "^$1=" "$outputs" | tail -1 | cut -d= -f2-; }
 api() { curl -sS "$KBOB_API$1" "${@:2}"; }
 
-for _ in $(seq 60); do
-  [[ $(curl -s -o /dev/null -w '%{http_code}' "$KBOB_API/api/kbob/versions") != 000 ]] && break
-  sleep 1
-done
-[[ $(curl -s -o /dev/null -w '%{http_code}' "$KBOB_API/api/kbob/versions") != 000 ]] || fail "server did not start"
+up() { [[ $(curl -s -o /dev/null -w '%{http_code}' "$KBOB_API/api/kbob/versions") != 000 ]]; }
+for _ in $(seq 60); do up && break; sleep 1; done
+up || fail "server did not start"
 
 # Refusals first: wrong secrets get nothing done.
-CRON_SECRET=wrong gh_step check 2>/dev/null && fail "check ran with a wrong cron secret"
+CRON_SECRET=wrong scripts/kbob-gh.sh check 2>/dev/null && fail "check ran with a wrong cron secret"
 pass "check refuses a wrong cron secret"
 
 # 1. The daily check stores KBOB's newest file as pending.
-gh_step check
+scripts/kbob-gh.sh check
 [[ $(output status) == new-version ]] || fail "first check said '$(output status)', expected new-version"
 record=$(output record)
 label=${record%%-*}
@@ -45,9 +42,9 @@ pass "check stored $record as pending"
 pass "nothing is served before approval"
 
 # 2. The approval job publishes exactly that record.
-ADMIN_KEY=wrong gh_step approve "$record" 2>/dev/null && fail "approve ran with a wrong admin key"
+ADMIN_KEY=wrong scripts/kbob-gh.sh approve "$record" 2>/dev/null && fail "approve ran with a wrong admin key"
 pass "approve refuses a wrong admin key"
-gh_step approve "$record"
+scripts/kbob-gh.sh approve "$record"
 versions=$(api /api/kbob/versions)
 [[ $(jq -r .currentVersion <<<"$versions") == "$label" ]] || fail "current is not $label: $versions"
 count=$(jq -r --arg l "$label" '.versions[] | select(.version == $l) | .materialsCount' <<<"$versions")
@@ -57,18 +54,18 @@ served=$(api "/api/kbob/materials?version=$label" | jq -r '"\(.version) \(.total
 pass "approve made $label current; the public materials endpoint serves its $count materials"
 
 # 3. The next day's check has nothing to ask, and a second approval of the same record is refused.
-gh_step check
+scripts/kbob-gh.sh check
 [[ $(output status) == up-to-date ]] || fail "second check said '$(output status)'"
 pass "next check is up-to-date, so the approve job would not run"
-gh_step approve "$record" 2>/dev/null && fail "approved the same record twice"
+scripts/kbob-gh.sh approve "$record" 2>/dev/null && fail "approved the same record twice"
 pass "a second approval of $record is refused"
 
 # 4. Reject: an older release ingested by hand is rejected by record id and stays unpublished.
 older=$(api /api/kbob/ingest -X POST -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
   --data '{"version":"8.02"}' | jq -r .record.id)
 [[ $older == 8.02-* ]] || fail "could not ingest 8.02: $older"
-gh_step reject "$older"
-gh_step reject "$older" 2>/dev/null && fail "rejected the same record twice"
+scripts/kbob-gh.sh reject "$older"
+scripts/kbob-gh.sh reject "$older" 2>/dev/null && fail "rejected the same record twice"
 [[ $(api /api/kbob/versions | jq -r .currentVersion) == "$label" ]] || fail "reject moved current"
 [[ $(api "/api/kbob/materials?version=8.02" -o /dev/null -w '%{http_code}') == 404 ]] || fail "rejected 8.02 is served"
 pass "reject of $older keeps it unpublished and current on $label"

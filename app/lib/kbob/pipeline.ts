@@ -258,8 +258,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function decide<L, T>(lookup: () => Promise<L>, run: (found: L) => Promise<T>): Promise<T> {
     const token = await store.tryLock();
     if (!token) {
-      // Unlocked read: in fileStore, record and pointer are separate writes, so an
-      // AlreadyDecidedError's "current" can be a moment stale (local dev only; KV uses MULTI).
       await lookup();
       throw new BusyError("Another KBOB approve or reject is running. Try again.");
     }
@@ -347,7 +345,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // the current record keeps what it had.
         const labelsFile = served !== null ? !replaced : (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
-        // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
+        // One write in KV (MULTI): a failure leaves the record pending, so the job can be re-run.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
         // The other approved files under its label are its past. A failed mark only costs label
@@ -440,25 +438,10 @@ export class ConflictError extends Error {
   name = "ConflictError";
 }
 
-/**
- * Why an `onlyPending` action on `ref` cannot go ahead: already decided that way (a repeated
- * button click), or not pending at all.
- */
+/** Why an `onlyPending` action on `ref` cannot go ahead: already decided that way (a re-run job), or not pending at all. */
 function settled(state: KbobState, ref: string, outcome: "approved" | "rejected"): ConflictError {
   const record = state.versions.find((v) => v.id === ref);
-  if (record?.status === outcome) return new AlreadyDecidedError(record, record.id === state.current?.id);
-  return new ConflictError(`No pending KBOB version "${ref}".`);
-}
-
-/** An `onlyPending` action on a record that already has that outcome. */
-export class AlreadyDecidedError extends ConflictError {
-  name = "AlreadyDecidedError";
-  constructor(
-    readonly record: VersionRecord,
-    readonly current: boolean,
-  ) {
-    super(`${record.id} is already ${record.status}.`);
-  }
+  return new ConflictError(record?.status === outcome ? `${record.id} is already ${outcome}.` : `No pending KBOB version "${ref}".`);
 }
 
 /** KBOB's site could not be reached or answered with an error. Retrying later is safe. */

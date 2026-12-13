@@ -31,6 +31,7 @@ jobs:
     outputs:
       status: ${{ steps.check.outputs.status }}
       record: ${{ steps.check.outputs.record }}
+      needs_approval: ${{ steps.check.outputs.needs_approval }}
     steps:
       - uses: actions/checkout@v4
       - id: check
@@ -40,7 +41,7 @@ jobs:
 
   approve:
     needs: check
-    if: ${{ contains(fromJSON('["new-version", "source-changed", "awaiting-approval"]'), needs.check.outputs.status) }}
+    if: ${{ needs.check.outputs.needs_approval == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: kbob-approval
