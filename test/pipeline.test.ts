@@ -3,14 +3,12 @@ import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { fakeFetch, PAGE, redirectTo, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
+import { fakeFetch, PAGE, redirectTo, reupload, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
-/** KBOB's replacement of the 8.02 file: same label, other bytes. */
-const V802_REUPLOAD = Uint8Array.from(V9_AS_802);
-V802_REUPLOAD[V802_REUPLOAD.length - 10] ^= 0xff;
+const V802_REUPLOAD = reupload(V9_AS_802);
 
 const pendingVersions = async (p: ReturnType<typeof setup>["pipeline"]) =>
   (await p.getState()).versions.filter((v) => v.status === "pending").map((v) => v.version);

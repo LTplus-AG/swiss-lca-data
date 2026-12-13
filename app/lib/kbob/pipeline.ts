@@ -330,10 +330,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // Slack waits for KBOB when the label is shared; an admin approve never asks.
         const askKbob = unlessOlder && sameLabel.length > 0;
         const replaced = askKbob && (await servedSha256(found.version)) !== found.sha256;
-        const labelHeld = sameLabel.some((v) => v.status === "approved" && !v.superseded);
+        const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
+        const labelHeld = holders.length > 0;
         // With nothing current, any approved file beats serving none, unless a file KBOB serves is approved.
         const makeCurrent = unlessOlder ? notOlder && (!replaced || (!state.current && !labelHeld)) : options.current !== false;
-        const labelsFile = askKbob ? !replaced : makeCurrent || !labelHeld;
+        const labelsFile = unlessOlder ? !replaced : makeCurrent || !labelHeld;
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
@@ -341,13 +342,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // The other approved files under its label are its past. A failed mark only costs label
         // order, not the approval that already happened.
         if (labelsFile) {
-          for (const old of sameLabel.filter((v) => v.status === "approved" && !v.superseded)) {
+          for (const old of holders) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }
         }
         const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });
-        return { record, current, superseded: record.superseded === true };
+        return { record, current, superseded: !labelsFile };
       }),
 
     reject: (ref: string, options: { onlyPending?: boolean } = {}) =>
