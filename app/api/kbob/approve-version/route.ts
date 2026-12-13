@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     version?: string;
     current?: unknown;
   };
-  if ((action !== "approve" && action !== "reject") || typeof version !== "string" || !["boolean", "undefined"].includes(typeof current)) {
+  if ((action !== "approve" && action !== "reject") || typeof version !== "string" || (current !== undefined && typeof current !== "boolean")) {
     return NextResponse.json(
       { error: 'Body must be { action: "approve" | "reject", version: string, current?: boolean }' },
       { status: 400 },

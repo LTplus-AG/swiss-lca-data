@@ -162,7 +162,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const state = await getState();
     const found =
       pick(state, ref, (v) => v.status === "pending") ??
-      (onlyPending ? null : pick(state, ref, (v) => v.status !== "rejected" || v.id === ref));
+      (onlyPending ? null : pick(state, ref, (v) => v.id === ref || v.status === "approved"));
     if (!found) throw onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
     return { state, found };
   }
