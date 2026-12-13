@@ -28,19 +28,23 @@ export function slackNotifier(webhookUrl: string | undefined, http: typeof fetch
 export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[] } {
   switch (event.kind) {
     case "pending": {
-      const { record, warnings, replacesSameLabel } = event;
+      const { record, warnings, replacesSameLabel, reminder } = event;
       const previous = event.previous?.version ?? "none";
-      const text = `New KBOB version ${record.version} is stored and waits for approval (current: ${previous}).`;
+      const text = reminder
+        ? `Reminder: KBOB version ${record.version} still waits for approval (current: ${previous}).`
+        : `New KBOB version ${record.version} is stored and waits for approval (current: ${previous}).`;
       const replaced = replacesSameLabel
         ? `\n:warning: KBOB published a different file under the existing label ${record.version} (sha256 ${record.sha256.slice(0, 12)}). Compare before approving.`
         : "";
       const warningText = warnings.length
         ? `\n*${warnings.length} warnings:*\n${warnings.slice(0, 8).map((w) => `• ${w}`).join("\n")}${warnings.length > 8 ? "\n• …" : ""}`
-        : "";
+        : record.warnings
+          ? `\n*${record.warnings} warnings*, listed in the parsed dataset.`
+          : "";
       return {
         text,
         blocks: [
-          { type: "header", text: { type: "plain_text", text: `KBOB ${record.version} waits for approval` } },
+          { type: "header", text: { type: "plain_text", text: `${reminder ? "Reminder: " : ""}KBOB ${record.version} waits for approval` } },
           {
             type: "section",
             text: {

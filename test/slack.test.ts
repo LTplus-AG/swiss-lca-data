@@ -41,6 +41,19 @@ describe("verifySlackRequest", () => {
 });
 
 describe("Slack messages", () => {
+  it("marks a reminder as such and still shows the warning count", () => {
+    const message = formatEvent({
+      kind: "pending",
+      record: { ...record, warnings: 12 },
+      warnings: [],
+      previous: null,
+      replacesSameLabel: false,
+      reminder: true,
+    });
+    expect(message.text).toMatch(/^Reminder: /);
+    expect(JSON.stringify(message)).toContain("12 warnings");
+  });
+
   it("puts approve and reject buttons carrying the version on a pending event", () => {
     const message = formatEvent({ kind: "pending", record, warnings: ["row 9: no unit."], previous: null, replacesSameLabel: false });
     const actions = (message.blocks as any[]).find((b) => b.type === "actions").elements;

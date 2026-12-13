@@ -5,7 +5,15 @@ import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from
 import { parseKbobWorkbook } from "./workbook";
 
 export type KbobEvent =
-  | { kind: "pending"; record: VersionRecord; warnings: string[]; previous: VersionRecord | null; replacesSameLabel: boolean }
+  | {
+      kind: "pending";
+      record: VersionRecord;
+      /** The parser warnings; empty on a reminder, where only `record.warnings` (the count) is at hand. */
+      warnings: string[];
+      previous: VersionRecord | null;
+      replacesSameLabel: boolean;
+      reminder?: boolean;
+    }
   | { kind: "approved"; record: VersionRecord; previous: VersionRecord | null; current: boolean }
   | { kind: "rejected"; record: VersionRecord }
   | { kind: "failed"; step: string; error: string };
@@ -149,9 +157,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   /** Ask for approval in Slack. Returns whether another record already has this label. */
-  async function notifyPending(state: KbobState, record: VersionRecord, warnings: string[]) {
+  async function notifyPending(state: KbobState, record: VersionRecord, warnings: string[], reminder = false) {
     const replacesSameLabel = state.versions.some((v) => v.version === record.version && v.id !== record.id);
-    await notify({ kind: "pending", record, warnings, previous: state.current, replacesSameLabel });
+    await notify({ kind: "pending", record, warnings, previous: state.current, replacesSameLabel, reminder });
     return replacesSameLabel;
   }
 
@@ -211,7 +219,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const announced = result.status === "new-version" || result.status === "source-changed" ? result.record.id : null;
         const state = await getState();
         for (const record of state.versions.filter((v) => v.status === "pending" && v.id !== announced)) {
-          await notifyPending(state, record, []);
+          await notifyPending(state, record, [], true);
         }
         return result;
       }),
