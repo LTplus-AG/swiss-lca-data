@@ -255,6 +255,12 @@ describe("KBOB update path", () => {
     expect(await store.tryLock()).not.toBeNull(); // released after the decision
   });
 
+  it("answers an unknown version with 404 semantics even while the lock is held", async () => {
+    await ctx.pipeline.check();
+    await fileStore(ctx.dir).tryLock();
+    await expect(ctx.pipeline.approve("42.0")).rejects.toThrow(/Unknown KBOB version/);
+  });
+
   it("never lets a concurrent check overwrite a stored record or its decision", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id);
