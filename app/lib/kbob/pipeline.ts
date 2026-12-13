@@ -319,8 +319,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * - Otherwise (an admin approve, which never asks KBOB, or a label KBOB no longer lists), a record
      *   takes its label if an admin makes it current or no other approved file holds the label, and
      *   is `superseded` otherwise. Slack makes it current only if its label is not older than
-     *   current's and no other approved file holds the label. A current record keeps what it had. To move a held label without asking KBOB, make the right file current,
-     *   then current again what should be current.
+     *   current's and no other approved file holds the label. A current record keeps what it had.
+     *   To move a held label without asking KBOB, make the right file current, then current again
+     *   what should be current.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
