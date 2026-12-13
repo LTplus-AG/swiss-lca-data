@@ -14,8 +14,9 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(request: Request) {
   try {
-    const [{ current, versions }, state] = await Promise.all([kbob().published(), kbob().getState()]);
-    const pending = hasAdminKey(request) && state.versions
+    const admin = hasAdminKey(request);
+    const [{ current, versions }, state] = await Promise.all([kbob().published(), admin ? kbob().getState() : null]);
+    const pending = state?.versions
       .filter((v) => v.status === "pending")
       .sort((a, b) => compareVersions(b.version, a.version))[0];
     return NextResponse.json({

@@ -18,8 +18,8 @@ const CORS = {
 };
 
 /**
- * KBOB data is public: GET and HEAD need no key. Everything else needs a key
- * here, and the admin routes check for an admin key themselves.
+ * KBOB data is public: GET and HEAD need no key. Everything else needs an admin
+ * key here (except NO_KEY_CHECK), and the admin routes check it again themselves.
  */
 export function middleware(request: NextRequest) {
   // Preflights are answered here and not counted: they carry no data and do no work.
