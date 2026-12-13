@@ -140,6 +140,16 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
     expect(() => parseKbobWorkbook(withTitle("KBOB/ecobau-Liste 2022"))).toThrow(/declares no version/);
   });
 
+  it("reads the version from P1 only, not from other title cells", () => {
+    const elsewhere = (title: string) =>
+      mutateV9((rows) => {
+        rows[0][2] = "previous Version 8.02";
+        rows[0][15] = title;
+      });
+    expect(parseKbobWorkbook(elsewhere("KBOB/ecobau-Liste 2022, Version 9.0")).version).toBe("9.0");
+    expect(() => parseKbobWorkbook(elsewhere("KBOB/ecobau-Liste 2022"))).toThrow(/declares no version/);
+  });
+
   it("fails when a material's ID does not belong to the group heading above it", () => {
     const noMasonryHeading = mutateV9((rows) => {
       rows.splice(rows.findIndex((r) => String(r[0]) === "02" && !r[1]), 1);

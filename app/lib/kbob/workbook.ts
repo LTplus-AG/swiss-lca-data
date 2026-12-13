@@ -110,7 +110,8 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
   if (!sheetName) {
     throw new KbobLayoutError(`No "Baumaterialien" sheet. Sheets: ${workbook.SheetNames.join(", ")}`);
   }
-  const rows = XLSX.utils.sheet_to_json<Row>(workbook.Sheets[sheetName], {
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json<Row>(sheet, {
     header: 1,
     raw: true,
     blankrows: false,
@@ -119,7 +120,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
   const headerIndex = rows.findIndex((row) => /^ID-Nummer/i.test(text(row[COL.id]) ?? ""));
   if (headerIndex === -1) throw new KbobLayoutError('No header row starting with "ID-Nummer".');
   checkLayout(rows, headerIndex);
-  const version = declaredVersion(rows.slice(0, headerIndex));
+  const version = declaredVersion(sheet.P1?.v);
 
   const warnings: string[] = [];
   const materials: KbobMaterial[] = [];
@@ -198,15 +199,16 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
   return { version, materials, legacy, warnings };
 }
 
-/** Every release from 5.0 to 9.0 names itself in P1, e.g. "KBOB/ecobau-Liste 2022, Version 9.0". */
-function declaredVersion(titleRows: Row[]): string {
-  for (const cell of titleRows.flat()) {
-    // Stricter than the link label on purpose: "Version 9.0a" here fails the import instead
-    // of passing as 9.0. "Version 9.0." (end of a sentence) is fine.
-    const match = /\bVersion\s+(\d+(?:\.\d+)*)(?!\w|\.\d)/i.exec(text(cell) ?? "");
-    if (match) return normalizeVersion(match[1]);
-  }
-  throw new KbobLayoutError('The file declares no version (no "Version x.y" above the header row).');
+/**
+ * Every release from 5.0 to 9.0 names itself in P1, e.g. "KBOB/ecobau-Liste 2022, Version 9.0".
+ * Only P1 counts: other title cells may mention an earlier version.
+ */
+function declaredVersion(p1: unknown): string {
+  // Stricter than the link label on purpose: "Version 9.0a" here fails the import instead
+  // of passing as 9.0. "Version 9.0." (end of a sentence) is fine.
+  const match = /\bVersion\s+(\d+(?:\.\d+)*)(?!\w|\.\d)/i.exec(text(p1) ?? "");
+  if (!match) throw new KbobLayoutError('The file declares no version (no "Version x.y" in cell P1).');
+  return normalizeVersion(match[1]);
 }
 
 // Legacy keeps the UUID's case as KBOB wrote it: IfcLCA keys its cache on it.
