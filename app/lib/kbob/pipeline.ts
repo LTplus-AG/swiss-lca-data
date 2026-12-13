@@ -337,7 +337,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const labelHeld = holders.length > 0;
         // With nothing current, any approved file beats serving none, unless another approved file holds the label.
         const makeCurrent = unlessOlder ? notOlder && (!replaced || (!state.current && !labelHeld)) : options.current !== false;
-        const labelsFile = served !== null ? !replaced : makeCurrent || !labelHeld || found.id === state.current?.id;
+        const current = makeCurrent || found.id === state.current?.id;
+        // KBOB's answer decides the label; without one, what ends up current keeps it, and anything else takes it only if free.
+        const labelsFile = served !== null ? !replaced : current || !labelHeld;
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
@@ -349,7 +351,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }
         }
-        const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });
         return { record, current, superseded: !labelsFile };
       }),

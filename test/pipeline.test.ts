@@ -9,6 +9,9 @@ import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
 const V802_REUPLOAD = reupload(V9_AS_802);
+/** A KBOB page that lists one file. */
+const listing = (href: string, version = "9.0") =>
+  `<a href="${href}" aria-label="Download Ökobilanzdaten im Baubereich (Version ${version}) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
 
 const pendingVersions = async (p: ReturnType<typeof setup>["pipeline"]) =>
   (await p.getState()).versions.filter((v) => v.status === "pending").map((v) => v.version);
@@ -367,8 +370,7 @@ describe("KBOB update path", () => {
 
     it("lets the first approved 8.02 keep the label when KBOB no longer lists 8.02", async () => {
       const { original, replacement } = await ingest802Pair();
-      const page = `<a href="${V9_URL}" aria-label="Download Ökobilanzdaten im Baubereich (Version 9.0) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
-      const unlisted = setup({ [KBOB_PAGE_URL]: page }, ctx.dir).pipeline;
+      const unlisted = setup({ [KBOB_PAGE_URL]: listing(V9_URL) }, ctx.dir).pipeline;
       expect((await unlisted.approve(replacement.id, slack)).superseded).toBe(false);
       expect((await unlisted.approve(original.id, slack)).superseded).toBe(true);
       expect((await unlisted.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
@@ -376,10 +378,9 @@ describe("KBOB update path", () => {
   });
 
   it("makes a newer label current from Slack when KBOB no longer lists it", async () => {
-    const { now, replacement } = await ingestReplacementThenOriginal();
-    await setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline.ingestVersion("8.02").then(({ record }) => now.approve(record.id));
-    const page = `<a href="${V802_URL}" aria-label="Download Ökobilanzdaten im Baubereich (Version 8.02) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
-    const unlisted = setup({ [KBOB_PAGE_URL]: page }, ctx.dir).pipeline;
+    const { replacement } = await ingestReplacementThenOriginal();
+    await moveCurrentTo802();
+    const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
     expect(await unlisted.approve(replacement.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: false });
   });
 
@@ -711,8 +712,6 @@ describe("KBOB update path", () => {
 });
 
 describe("KBOB downloads", () => {
-  const listing = (href: string) =>
-    `<a href="${href}" aria-label="Download Ökobilanzdaten im Baubereich (Version 9.0) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
 
   it("refuses a file link outside https://www.kbob.admin.ch and never requests it", async () => {
     for (const href of [
