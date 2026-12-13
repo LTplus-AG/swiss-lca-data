@@ -96,9 +96,8 @@ describe("errorResponse", () => {
   it("answers 502 when KBOB is unreachable, 409 for a conflict", async () => {
     const { errorResponse } = await import("@/api/kbob/lib/respond");
     const { ConflictError, KbobUnreachableError } = await import("@/lib/kbob");
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
     expect(errorResponse(new KbobUnreachableError("down")).status).toBe(502);
     expect(errorResponse(new ConflictError("busy")).status).toBe(409);
-    logged.mockRestore();
   });
 });

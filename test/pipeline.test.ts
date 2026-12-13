@@ -303,7 +303,6 @@ describe("KBOB update path", () => {
 
     expect((await decideFromSlack(redesigned, record.id, true, "ana")).text).toMatch(/internal error/);
     expect(logged).toHaveBeenCalled();
-    logged.mockRestore();
   });
 
   it("reports KBOB being down as KbobUnreachableError from the daily check", async () => {
