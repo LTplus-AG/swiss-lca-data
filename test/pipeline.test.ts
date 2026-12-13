@@ -330,7 +330,7 @@ describe("KBOB update path", () => {
       () => Promise.reject(new DOMException("timed out", "TimeoutError")),
       () => new Response("busy", { status: 503 }),
     ]) {
-      const down = setup({ [V9_URL]: failure as () => Response });
+      const down = setup({ [V9_URL]: failure }, ctx.dir);
       await expect(down.pipeline.check()).rejects.toBeInstanceOf(KbobUnreachableError);
     }
   });

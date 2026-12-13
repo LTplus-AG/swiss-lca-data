@@ -29,7 +29,7 @@ export function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
 /** V9.0 with another title in P1, the cell where every release declares its version. */
 export const withTitle = (title: string) => mutateV9((rows) => void (rows[0][15] = title));
 
-type Served = Uint8Array | string | (() => Response);
+type Served = Uint8Array | string | (() => Response | Promise<Response>);
 
 /**
  * A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else.
@@ -41,7 +41,7 @@ export function fakeFetch(files: Record<string, Served> = {}, requested: string[
     const url = String(input);
     requested.push(url);
     const body = served[url];
-    const res = typeof body === "function" ? body() : new Response(body ?? "not found", { status: body ? 200 : 404 });
+    const res = typeof body === "function" ? await body() : new Response(body ?? "not found", { status: body ? 200 : 404 });
     const location = res.headers.get("location");
     // Like real fetch: follow redirects unless the caller asked to see them.
     return location && init?.redirect !== "manual" ? fake(new URL(location, url).toString(), init) : res;

@@ -72,7 +72,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   const now = deps.now ?? (() => new Date());
 
   /**
-   * The body of a KBOB URL. A network failure, timeout, 408, 429, 500 or 502-504 is a KbobUnreachableError;
+   * The body of a KBOB URL. A network failure, timeout or `transient` status is a KbobUnreachableError;
    * any other status, a URL off KBOB's site or a redirect loop is a plain Error. The 20 s default makes a stalled
    * download fail (and reach Slack) before the 60 s function limit.
    */
@@ -385,7 +385,7 @@ async function reach<T>(url: string, run: () => Promise<T>): Promise<T> {
     // from a bug in the request itself looks the same; fetch gives no portable way to tell them apart.
     const network = error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name));
     if (!network) throw error;
-    throw new KbobUnreachableError(`GET ${url} failed: ${(error as Error).message}`, { cause: error });
+    throw new KbobUnreachableError(`GET ${url} failed: ${error.message}`, { cause: error });
   }
 }
 
