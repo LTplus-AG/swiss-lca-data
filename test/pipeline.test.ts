@@ -9,6 +9,8 @@ import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
 const V802_REUPLOAD = reupload(V9_AS_802);
+/** What the Slack buttons pass to approve. */
+const slack = { onlyPending: true, current: "unless-older" } as const;
 /** A KBOB page that lists one file. */
 const listing = (href: string, version = "9.0") =>
   `<a href="${href}" aria-label="Download Ökobilanzdaten im Baubereich (Version ${version}) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
@@ -257,7 +259,7 @@ describe("KBOB update path", () => {
     await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
 
     expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. KBOB no longer serves this file under 9.0, so it was not made current.",
+      "KBOB 9.0 approved by ana. Published, but KBOB no longer serves this file under 9.0; current is unchanged.",
     );
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
@@ -351,7 +353,6 @@ describe("KBOB update path", () => {
       const { record: original } = await setup({ [V802_URL]: V9_AS_802 }, ctx.dir, "2026-12-13T09:05:00Z").pipeline.ingestVersion("8.02");
       return { now: setup({ [V802_URL]: V802_REUPLOAD }, ctx.dir).pipeline, original, replacement };
     };
-    const slack = { onlyPending: true, current: "unless-older" } as const;
 
     it("keeps KBOB's 8.02 when Slack approves the replacement, then the delayed original", async () => {
       const { now, original, replacement } = await ingest802Pair();
@@ -383,9 +384,9 @@ describe("KBOB update path", () => {
     const { original, replacement } = await ingestReplacementThenOriginal();
     await moveCurrentTo802();
     const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
-    expect(await unlisted.approve(replacement.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: false });
+    expect(await unlisted.approve(replacement.id, slack)).toMatchObject({ current: true, superseded: false });
     // The label is held now: a second file does not take it, or current, without KBOB's word.
-    expect(await unlisted.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect(await unlisted.approve(original.id, slack)).toMatchObject({ current: false, superseded: true });
     expect((await unlisted.getState()).current?.id).toBe(replacement.id);
   });
 
@@ -393,12 +394,12 @@ describe("KBOB update path", () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
     const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
-    expect(await unlisted.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: true });
+    expect(await unlisted.approve(original.id, slack)).toMatchObject({ current: true, superseded: true });
   });
 
   it("keeps a superseded current record superseded on an admin re-approve without current", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
-    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: true });
+    expect(await now.approve(original.id, slack)).toMatchObject({ current: true, superseded: true });
     await now.approve(replacement.id, { current: false });
     expect((await now.approve(original.id, { current: false })).superseded).toBe(true);
 
