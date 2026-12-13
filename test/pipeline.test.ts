@@ -252,7 +252,7 @@ describe("KBOB update path", () => {
     await store.unlock(held);
 
     await ctx.pipeline.approve(record.id, { onlyPending: true });
-    await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/No pending/); // lock released
+    expect(await store.tryLock()).not.toBeNull(); // released after the decision
   });
 
   it("never lets a concurrent check overwrite a stored record or its decision", async () => {

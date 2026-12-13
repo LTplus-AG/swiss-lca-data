@@ -193,11 +193,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   /** Approve and reject read state and write under one lock, so decisions never interleave. */
   async function decide<T>(ref: string, outcome: "approved" | "rejected", onlyPending: boolean, run: () => Promise<T>): Promise<T> {
-    // A button on a record that is no longer pending fails the same way with or without the lock,
-    // so a repeated click is answered even while a dead holder's lock has not expired.
-    if (onlyPending) await findForAction(ref, outcome, true);
     const token = await store.tryLock();
-    if (!token) throw new BusyError("Another KBOB approve or reject is running. Try again.");
+    if (!token) {
+      // A button on a record that is no longer pending can be answered without the lock, so a
+      // repeated click gets "already decided" even while a dead holder's lock lives. (In fileStore
+      // the record and pointer are separate writes, so its "current" flag can be a moment stale.)
+      if (onlyPending) await findForAction(ref, outcome, true);
+      throw new BusyError("Another KBOB approve or reject is running. Try again.");
+    }
     try {
       return await run();
     } finally {
