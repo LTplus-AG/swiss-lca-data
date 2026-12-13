@@ -365,7 +365,7 @@ const DOCUMENTATION_SECTIONS = {
       {
         title: "Rate Limiting",
         content:
-          "100 requests per 15 minutes per IP address.",
+          "About 300 requests per 15 minutes per IP address (best effort, counted per server instance).",
       },
       {
         title: "Usage Tracking",

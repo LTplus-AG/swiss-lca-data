@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { kbob, SCHEMA_VERSION } from "@/lib/kbob";
-import { errorResponse } from "@/api/kbob/lib/respond";
-import { MOVING } from "../respond";
+import { MOVING, v1Error } from "../respond";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +28,6 @@ export async function GET() {
       { headers: { "Cache-Control": MOVING } },
     );
   } catch (error) {
-    return errorResponse(error);
+    return v1Error(error);
   }
 }

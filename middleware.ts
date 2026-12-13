@@ -23,23 +23,26 @@ const CORS = {
 export function middleware(request: NextRequest) {
   if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: CORS });
 
-  // Only a valid key gets its own rate-limit bucket; anything else counts against the IP.
   const key = validKey(request);
-  const limited = rateLimiter(key ?? clientIp(request));
-  if (limited.status === 429) return limited;
-
-  const { pathname } = request.nextUrl;
-  if (request.method === "GET" || request.method === "HEAD") {
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  // Reads count against the client IP even with a key: reads need none, and the old
+  // bundled key must not give anyone a shared bucket to exhaust. Writes count per key.
+  const limited = rateLimiter(isRead || !key ? clientIp(request) : key);
+  if (isRead) {
+    // On 429 too, so browser clients can read the status and Retry-After.
     for (const [name, value] of Object.entries(CORS)) limited.headers.set(name, value);
     return limited;
   }
+  if (limited.status === 429) return limited;
+
+  const { pathname } = request.nextUrl;
   if (NO_KEY_CHECK.includes(pathname) || process.env.NODE_ENV === "development" || key) return limited;
   return NextResponse.json({ error: "Invalid API key" }, { status: 403 });
 }
 
-/** Vercel sets x-forwarded-for; the first entry is the client. */
+/** Vercel sets x-real-ip (and overwrites x-forwarded-for) to the client address. */
 function clientIp(request: NextRequest) {
-  return request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+  return request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
 }
 
 export const config = { matcher: ["/api/:path*"] };

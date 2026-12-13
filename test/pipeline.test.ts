@@ -1,4 +1,4 @@
-import { mkdtempSync } from "fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -102,6 +102,15 @@ describe("KBOB update path", () => {
       expect(dataset).toMatchObject({ schemaVersion: 1, id: record.id, source: { version: "9.0", sha256: record.sha256 } });
       expect(dataset.materials).toHaveLength(352);
     }
+  });
+
+  it("fills the id for datasets stored before id was part of the schema", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id);
+    const file = path.join(ctx.dir, "kbob", "v1", record.id, "dataset.json");
+    const { id: _dropped, ...old } = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify(old));
+    expect((await ctx.pipeline.getDataset(record.id))!.id).toBe(record.id);
   });
 
   it("does not propose a rejected release again", async () => {

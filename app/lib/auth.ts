@@ -16,7 +16,7 @@ function bearer(request: Request) {
 }
 
 /** The keys a request presents, as `Authorization: Bearer <key>` or `x-api-key`. */
-export function presentedKeys(request: Request): string[] {
+function presentedKeys(request: Request): string[] {
   return [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
 }
 
@@ -35,8 +35,8 @@ export const validKey = (request: Request) =>
 export const hasApiKey = (request: Request) => matchesAny(request, process.env.API_KEYS);
 
 /**
- * A key from ADMIN_API_KEYS. Separate from API_KEYS: the first API key has
- * been shipped in the browser bundle, so read keys must never authorize writes.
+ * A key from ADMIN_API_KEYS. Separate from API_KEYS: the first API key was
+ * shipped in the browser bundle until the v1 change, so read keys must never authorize writes.
  */
 export const hasAdminKey = (request: Request) => matchesAny(request, process.env.ADMIN_API_KEYS);
 

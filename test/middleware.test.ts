@@ -35,11 +35,13 @@ describe("API middleware", () => {
     expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { authorization: "Bearer adminkey" } })).headers.get("x-middleware-next")).toBe("1");
   });
 
-  it("rate-limits by IP, so made-up keys do not get fresh buckets", () => {
-    const from = (i: number) => req("/api/kbob/materials", { headers: { "x-forwarded-for": "203.0.113.7", "x-api-key": `fake-${i}` } });
-    for (let i = 0; i < 100; i++) expect(middleware(from(i)).status).not.toBe(429);
-    expect(middleware(from(100)).status).toBe(429);
-    // A valid key has its own bucket.
-    expect(middleware(req("/api/kbob/materials", { headers: { "x-forwarded-for": "203.0.113.7", "x-api-key": "readkey" } })).status).not.toBe(429);
+  it("rate-limits reads by IP, keys or not, and keeps CORS on the 429", () => {
+    const from = (i: number) => req("/api/kbob/materials", { headers: { "x-real-ip": "203.0.113.7", "x-api-key": i % 2 ? "readkey" : `fake-${i}` } });
+    for (let i = 0; i < 300; i++) expect(middleware(from(i)).status).not.toBe(429);
+    const limited = middleware(from(300));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("access-control-allow-origin")).toBe("*");
+    // Another client is unaffected.
+    expect(middleware(req("/api/kbob/materials", { headers: { "x-real-ip": "198.51.100.1" } })).status).not.toBe(429);
   });
 });

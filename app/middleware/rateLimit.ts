@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 const rateLimit = new Map<string, { count: number; resetTime: number }>();
 
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const MAX_REQUESTS = 100; // Limit each IP/API key to 100 requests per window
+const MAX_REQUESTS = 300; // per IP (or per key for writes) per window, per instance
 
 let nextSweep = 0;
 

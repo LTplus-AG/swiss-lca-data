@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
-import { errorResponse } from "@/api/kbob/lib/respond";
 
 /**
  * Content behind a record id never changes, but a record can be unpublished,
@@ -26,6 +25,12 @@ export async function datasetResponse(ref: string, { download = false } = {}) {
     if (download) headers["Content-Disposition"] = `attachment; filename="kbob-${dataset.id}.json"`;
     return NextResponse.json(dataset, { headers });
   } catch (error) {
-    return errorResponse(error);
+    return v1Error(error);
   }
+}
+
+/** v1 errors are always `{ error }`, as docs/kbob-dataset-v1.md says. */
+export function v1Error(error: unknown) {
+  console.error("[kbob v1]", error);
+  return NextResponse.json({ error: "Internal error" }, { status: 500 });
 }
