@@ -244,11 +244,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       const { state, found } = await findForAction(ref, options.onlyPending);
       const record = { ...found, status: "approved" as const };
       await store.putRecord(record);
-      // "unless-older" decides on a fresh read, so two Slack approvals clicked together cannot
-      // move current backwards because both saw the same old current.
-      const latest = options.current === "unless-older" ? (await getState()).current : null;
-      const makeCurrent =
-        options.current === "unless-older" ? !latest || compareRecords(found, latest) >= 0 : (options.current ?? true);
+      let makeCurrent = options.current !== false;
+      if (options.current === "unless-older") {
+        // Decide on a fresh read: narrows (does not close) the window in which two Slack
+        // approvals clicked together both act on the same old current and move it backwards.
+        const latest = (await getState()).current;
+        makeCurrent = !latest || compareRecords(found, latest) >= 0;
+      }
       if (makeCurrent) await store.setCurrent(record.id);
       const current = makeCurrent || record.id === state.current?.id;
       await notify({ kind: "approved", record, previous: state.current, current });
