@@ -312,10 +312,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * `"unless-older"` (Slack buttons) makes it current only if its label is not
      * older than current's, so a backfill never replaces current. When another
      * record shares the label, it must also be the file KBOB serves now:
-     * `superseded` says KBOB no longer serves it, and it is published without becoming current.
-     * An approval that makes a record current (by default, a rollback, or Slack) also makes it its
-     * label's file: label reads keep answering with it after current moves on. An approval that
-     * does not is a backfill and leaves the label's file as it was.
+     * `superseded` says KBOB no longer serves it; it becomes current only if nothing is.
+     * An approval that makes a record current (by default, a rollback, or Slack), unless superseded,
+     * also makes it its label's file: label reads keep answering with it after current moves on.
+     * Any other approval leaves the label's file as it was.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
@@ -332,7 +332,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const makeCurrent = unlessOlder ? notOlder && (!superseded || !state.current) : options.current !== false;
         // Becoming current makes it its label's file; any other approval keeps what was decided before.
         const labelsFile = makeCurrent && !superseded;
-        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || (labelsFile ? undefined : found.superseded) };
+        const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : superseded || found.superseded };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);

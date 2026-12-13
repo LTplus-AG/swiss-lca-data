@@ -48,15 +48,18 @@ describe("KBOB update path", () => {
     await pipeline.approve((await pipeline.ingestVersion("8.02")).record.id);
     return pipeline;
   };
+  /** KBOB replaced 9.0: the replacement is ingested at 09:00, a delayed listing ingests the original at 09:05. */
+  const ingestReplacementThenOriginal = async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check();
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    return { now: setupServing(V9_REUPLOAD), original, replacement };
+  };
   /**
-   * KBOB replaced 9.0: the replacement is ingested at 09:00, a delayed listing ingests the original
-   * at 09:05. The original is approved first while nothing is current (as Slack would, unless
+   * After ingestReplacementThenOriginal, the original is approved first while nothing is current (as Slack would, unless
    * `originalOptions` says otherwise), then the replacement as Slack would.
    */
   const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = { onlyPending: true, current: "unless-older" }) => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check();
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(original.id, originalOptions);
     const replacementApproval = await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
     return { now, original, replacement, replacementApproval };
@@ -254,9 +257,7 @@ describe("KBOB update path", () => {
   });
 
   it("lets Slack make the file KBOB serves now current, even when it was ingested before the one it replaces", async () => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check();
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(original.id);
 
     expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
@@ -327,9 +328,7 @@ describe("KBOB update path", () => {
   });
 
   it("does not let a stale file Slack makes current, with nothing current before, take its label", async () => {
-    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
-    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = setupServing(V9_REUPLOAD);
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
     expect((await now.approve(original.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
 
