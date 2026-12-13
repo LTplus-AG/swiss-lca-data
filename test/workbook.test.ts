@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
 import { mutateV9, V9, withTitle } from "./fixtures";
-import { KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber } from "@/lib/kbob/workbook";
+import { declaredVersion, KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber } from "@/lib/kbob/workbook";
 
 describe("parseKbobWorkbook on the published V9.0 file", () => {
   const { version, materials, legacy, warnings } = parseKbobWorkbook(new Uint8Array(V9));
@@ -9,7 +9,7 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
 
   it("reads the version the file declares", () => {
     expect(version).toBe("9.0");
-    const declaring = (title: string) => parseKbobWorkbook(withTitle(title)).version;
+    const declaring = declaredVersion; // the P1 round trip is "reads the version from P1 only" below
     expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6")).toBe("6.0");
     expect(declaring("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
     expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6.")).toBe("6.0");
@@ -23,7 +23,7 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
       expect(() => declaring(`KBOB/ecobau-Liste 2022, ${bad}`)).toThrow(/declares no version/);
     }
     expect(() => declaring("Ökobilanzdaten im Baubereich (Version 9.0)-Entwurf")).toThrow(/declares no version/);
-  }, 15_000); // thirteen workbook writes and parses, about 1.2 s alone; parallel workers share the CPU
+  });
 
   it("reads every material row once", () => {
     expect(materials).toHaveLength(352);

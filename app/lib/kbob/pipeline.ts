@@ -336,11 +336,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
                 return null;
               },
             )
-          : false;
-        const superseded = served === false && askKbob;
+          : true; // not asked: nothing disputes it
+        const superseded = served === false;
         const makeCurrent = unlessOlder ? notOlder && (!superseded || !state.current) : options.current !== false;
         // Becoming current makes it its label's file; any other approval keeps what was decided before.
-        const labelsFile = makeCurrent && !superseded && served !== null;
+        const labelsFile = makeCurrent && served === true;
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : superseded || found.superseded };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.

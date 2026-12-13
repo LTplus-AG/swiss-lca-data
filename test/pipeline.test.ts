@@ -42,6 +42,8 @@ describe("KBOB update path", () => {
   });
   /** A pipeline on ctx's store while KBOB serves `file` as 9.0. */
   const setupServing = (file: Uint8Array) => setup({ [V9_URL]: file }, ctx.dir).pipeline;
+  /** A pipeline on ctx's store while KBOB's page answers 503. */
+  const setupDown = () => setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
   /** Make 8.02 current on ctx's store (KBOB serving the 9.0 replacement), so 9.0 reads go by label. */
   const moveCurrentTo802 = async () => {
     const pipeline = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
@@ -382,7 +384,7 @@ describe("KBOB update path", () => {
   it("names KBOB in Slack when it cannot check which file KBOB serves, and leaves the record pending", async () => {
     await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
     const { record } = await setupServing(V9_REUPLOAD).check();
-    const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+    const down = setupDown();
 
     expect((await decideFromSlack(down, record.id, true, "ana")).text).toMatch(
       /^Could not approve KBOB 9\.0-\w+: could not check which file KBOB serves under 9\.0 \(GET .* returned 503\)\. Try again\.$/,
@@ -403,7 +405,7 @@ describe("KBOB update path", () => {
 
   it("makes Slack's first approval current while KBOB is down, without deciding the label", async () => {
     const { original, replacement } = await ingestReplacementThenOriginal();
-    const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+    const down = setupDown();
 
     const result = await down.approve(original.id, { onlyPending: true, current: "unless-older" });
     expect(result).toMatchObject({ current: true, superseded: false });
