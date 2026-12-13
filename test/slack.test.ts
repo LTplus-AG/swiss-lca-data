@@ -54,7 +54,7 @@ describe("Slack messages", () => {
     const long = Array.from({ length: 20 }, (_, i) => `${i}: ${"x".repeat(2000)}`);
     const longUrls = { ...record, sourceUrl: `https://kbob.example/${"a".repeat(200)}.xlsx`, datasetUrl: `https://blob.example/${"b".repeat(200)}` };
     const message = formatEvent({ kind: "pending", record: longUrls, warnings: long, previous: null, replacesSameLabel: true });
-    const section = (message.blocks as any[]).find((b) => b.type === "section").text.text as string;
+    const section = (message.blocks as { type: string; text: { text: string } }[]).find((b) => b.type === "section")!.text.text;
     expect(section.length).toBeLessThanOrEqual(3000);
     expect(section).toContain("20 warnings");
     expect(section).toContain(longUrls.datasetUrl);

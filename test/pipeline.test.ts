@@ -1,27 +1,15 @@
-import { mkdtempSync, readdirSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { readdirSync, writeFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createKbobPipeline, fileStore, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
+import { createKbobPipeline, fileStore, UnknownVersionError } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { fakeFetch, V802_URL, V9, V9_AS_802, V9_REUPLOAD, V9_URL } from "./fixtures";
+import { fakeFetch, mutateV9, setup, V802_URL, V9, V9_REUPLOAD, V9_URL } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
-/** A pipeline over a store directory; pass `dir` to simulate a later run on the same store. */
-function setup(
-  files: Record<string, Uint8Array | string> = {},
-  dir = mkdtempSync(path.join(tmpdir(), "kbob-store-")),
-  at = "2026-12-13T09:00:00Z",
-) {
-  const events: KbobEvent[] = [];
-  const pipeline = createKbobPipeline({
-    store: fileStore(dir),
-    fetch: fakeFetch(files),
-    notify: async (e) => void events.push(e),
-    now: () => new Date(at),
-  });
-  return { pipeline, events, dir };
-}
+/** V9.0 data in a file that declares itself 8.02 (cell P1), to stand in for the 8.02 release. */
+const V9_AS_802 = mutateV9((rows) => {
+  rows[0][15] = "KBOB/ecobau-Liste 2022, Version 8.02";
+});
 
 const pendingVersions = async (p: ReturnType<typeof setup>["pipeline"]) =>
   (await p.getState()).versions.filter((v) => v.status === "pending").map((v) => v.version);
@@ -263,7 +251,7 @@ describe("KBOB update path", () => {
     const base = fileStore(ctx.dir);
     const stalled = createKbobPipeline({
       store: { ...base, putDataset: async (...args) => (reached(), await resume, base.putDataset(...args)) },
-      fetch: fakeFetch({}),
+      fetch: fakeFetch(),
       notify: async () => {},
       now: () => new Date("2026-12-13T09:05:00Z"),
     });
@@ -295,7 +283,7 @@ describe("KBOB update path", () => {
           return store.putRecord(r, makeCurrent);
         },
       },
-      fetch: fakeFetch({}),
+      fetch: fakeFetch(),
       notify: async () => {},
     });
     const slackApprove = () => flaky.approve(record.id, { onlyPending: true, current: "unless-older" });

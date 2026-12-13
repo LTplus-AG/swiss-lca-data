@@ -15,22 +15,12 @@ function bearer(request: Request) {
   return header.startsWith("Bearer ") ? header.slice(7).trim() : null;
 }
 
-/** The keys a request presents, as `Authorization: Bearer <key>` or `x-api-key`. */
-function presentedKeys(request: Request): string[] {
-  return [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
+/** The ADMIN_API_KEYS key a request presents (`Authorization: Bearer` or `x-api-key`), or null. */
+export function adminKey(request: Request): string | null {
+  const keys = (process.env.ADMIN_API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+  const presented = [bearer(request), request.headers.get("x-api-key")?.trim()];
+  return presented.find((g): g is string => Boolean(g) && keys.some((k) => safeEqual(g!, k))) ?? null;
 }
-
-/** The first presented key that is in `envList`, or null. */
-function matchedKey(request: Request, envList: string | undefined): string | null {
-  const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  return presentedKeys(request).find((g) => keys.some((k) => safeEqual(g, k))) ?? null;
-}
-/**
- * The ADMIN_API_KEYS key a request presents, or null. The old read keys (API_KEYS)
- * authorize nothing any more: reads are public, and the first of them was shipped
- * in the browser bundle, so it must never authorize writes.
- */
-export const adminKey = (request: Request) => matchedKey(request, process.env.ADMIN_API_KEYS);
 export const hasAdminKey = (request: Request) => adminKey(request) !== null;
 
 /** Vercel cron sends `Authorization: Bearer $CRON_SECRET` when CRON_SECRET is set. */

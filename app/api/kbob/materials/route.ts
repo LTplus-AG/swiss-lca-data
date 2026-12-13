@@ -1,32 +1,6 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, searchMaterials } from "@/api/kbob/lib/materials";
 import { errorResponse } from "@/api/kbob/lib/respond";
-
-// Add helper function to attach CORS headers to a response
-function addCorsHeaders(
-  response: NextResponse,
-  request: Request
-): NextResponse {
-  const allowedOrigins = process.env.ALLOWED_ORIGINS
-    ? process.env.ALLOWED_ORIGINS.split(",")
-    : [];
-  const origin = request.headers.get("origin");
-  if (origin && allowedOrigins.includes(origin)) {
-    response.headers.set("Access-Control-Allow-Origin", origin);
-  } else {
-    // Optionally, use a fallback or reject the request
-    response.headers.set("Access-Control-Allow-Origin", "*");
-  }
-  response.headers.set(
-    "Access-Control-Allow-Methods",
-    "GET, POST, PUT, DELETE, OPTIONS"
-  );
-  response.headers.set(
-    "Access-Control-Allow-Headers",
-    "Content-Type, Authorization"
-  );
-  return response;
-}
 
 const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 100;
@@ -44,23 +18,12 @@ export async function GET(request: Request) {
       pageSizeParam === "all"
         ? Number.MAX_SAFE_INTEGER
         : Math.min(
-          parseInt(pageSizeParam || String(DEFAULT_PAGE_SIZE), 10),
-          MAX_PAGE_SIZE
-        );
+            parseInt(pageSizeParam || String(DEFAULT_PAGE_SIZE), 10),
+            MAX_PAGE_SIZE,
+          );
 
     const loaded = await loadMaterials(version);
-    const materials = loaded.materials;
-
-    // Filter materials if search term is provided
-    let filteredMaterials = materials;
-    if (search) {
-      const searchLower = search.toLowerCase();
-      filteredMaterials = materials.filter((material) =>
-        Object.values(material).some((value) =>
-          value?.toString().toLowerCase().includes(searchLower)
-        )
-      );
-    }
+    const filteredMaterials = searchMaterials(loaded.materials, search);
 
     // Calculate pagination
     const totalMaterials = filteredMaterials.length;
@@ -71,20 +34,17 @@ export async function GET(request: Request) {
       pageSizeParam === "all" ? totalMaterials : startIndex + pageSize;
     const paginatedMaterials = filteredMaterials.slice(startIndex, endIndex);
 
-    return addCorsHeaders(
-      NextResponse.json({
-        success: true,
-        version: loaded.version,
-        materials: paginatedMaterials,
-        count: paginatedMaterials.length,
-        totalMaterials,
-        totalPages,
-        currentPage: pageSizeParam === "all" ? 1 : page,
-        pageSize: pageSizeParam === "all" ? "all" : pageSize,
-      }),
-      request
-    );
+    return NextResponse.json({
+      success: true,
+      version: loaded.version,
+      materials: paginatedMaterials,
+      count: paginatedMaterials.length,
+      totalMaterials,
+      totalPages,
+      currentPage: pageSizeParam === "all" ? 1 : page,
+      pageSize: pageSizeParam === "all" ? "all" : pageSize,
+    });
   } catch (error) {
-    return addCorsHeaders(errorResponse(error), request);
+    return errorResponse(error);
   }
 }

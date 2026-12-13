@@ -4,11 +4,8 @@ import * as XLSX from "xlsx";
 const MAX_ROWS = 5000;
 
 /**
- * Public (no key, see middleware). Only a form post or navigation makes a browser
- * save a file, and forms cannot send application/json, so requiring it stops another
- * site from making a visitor download a file of its choosing from lcadata.ch.
- * (A cross-origin fetch can still POST JSON here, but the browser never saves that
- * response as a download.)
+ * Public (no key, see middleware). Forms cannot send application/json, so requiring it
+ * stops another site from making a visitor download a file of its choosing.
  */
 export async function POST(request: Request) {
   if (!request.headers.get("content-type")?.trim().toLowerCase().startsWith("application/json")) {

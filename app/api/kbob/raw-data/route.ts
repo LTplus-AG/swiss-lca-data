@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, searchMaterials } from "@/api/kbob/lib/materials";
 import { errorResponse } from "@/api/kbob/lib/respond";
 
 const ITEMS_PER_PAGE = 50;
@@ -9,9 +9,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get("page") || "1", 10);
-    const search = (searchParams.get("search") || "").toLowerCase();
-    const { materials } = await loadMaterials();
-    const found = materials.filter((m) => Object.values(m).some((v) => v?.toString().toLowerCase().includes(search)));
+    const found = searchMaterials((await loadMaterials()).materials, searchParams.get("search") || "");
     const start = (page - 1) * ITEMS_PER_PAGE;
     return NextResponse.json({
       materials: {

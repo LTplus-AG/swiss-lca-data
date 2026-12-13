@@ -1,7 +1,9 @@
 import { createHmac } from "crypto";
-import { readFileSync } from "fs";
+import { mkdtempSync, readFileSync } from "fs";
+import { tmpdir } from "os";
 import path from "path";
 import * as XLSX from "xlsx";
+import { createKbobPipeline, fileStore, type KbobEvent } from "@/lib/kbob";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** The KBOB download page as of 2026-12-13 and the V9.0 file it links. */
@@ -24,11 +26,6 @@ export function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
   return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
 }
 
-/** V9.0 data in a file that declares itself 8.02 (cell P1), to stand in for the 8.02 release. */
-export const V9_AS_802 = mutateV9((rows) => {
-  rows[0][15] = "KBOB/ecobau-Liste 2022, Version 8.02";
-});
-
 /** A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else. */
 export function fakeFetch(files: Record<string, Uint8Array | string> = {}) {
   const served: Record<string, Uint8Array | string> = { [KBOB_PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
@@ -41,4 +38,20 @@ export function fakeFetch(files: Record<string, Uint8Array | string> = {}) {
 /** A Slack request signature (v0 HMAC) over timestamp and body. */
 export function sign(secret: string, timestamp: string, body: string) {
   return `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
+}
+
+/** A pipeline over a store directory; pass `dir` to simulate a later run on the same store. */
+export function setup(
+  files: Record<string, Uint8Array | string> = {},
+  dir = mkdtempSync(path.join(tmpdir(), "kbob-store-")),
+  at = "2026-12-13T09:00:00Z",
+) {
+  const events: KbobEvent[] = [];
+  const pipeline = createKbobPipeline({
+    store: fileStore(dir),
+    fetch: fakeFetch(files),
+    notify: async (e) => void events.push(e),
+    now: () => new Date(at),
+  });
+  return { pipeline, events, dir };
 }

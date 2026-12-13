@@ -1,13 +1,9 @@
-import { mkdtempSync } from "fs";
-import { tmpdir } from "os";
-import path from "path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { createKbobPipeline, fileStore } from "@/lib/kbob";
-import { fakeFetch, sign } from "./fixtures";
+import { fakeFetch, setup, sign } from "./fixtures";
 
 // The routes build their pipeline from the environment on first use: a file store seeded with V9.0.
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "kbob-routes-"));
+  const { pipeline: seed, dir } = setup();
   vi.stubEnv("KBOB_STORE_DIR", dir);
   vi.stubEnv("ADMIN_API_KEYS", "adminkey");
   vi.stubEnv("API_KEYS", "readkey");
@@ -15,7 +11,6 @@ beforeAll(async () => {
   vi.stubEnv("SLACK_SIGNING_SECRET", "slacksecret");
   vi.stubEnv("SLACK_WEBHOOK_URL", "");
   vi.stubGlobal("fetch", fakeFetch());
-  const seed = createKbobPipeline({ store: fileStore(dir), fetch: fakeFetch(), notify: async () => {} });
   await seed.check();
   await seed.approve("9.0");
 });

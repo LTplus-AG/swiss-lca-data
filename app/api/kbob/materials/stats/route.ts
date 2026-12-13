@@ -18,8 +18,8 @@ export async function GET(request: Request) {
       );
     }
 
-    const loaded = await loadMaterials(searchParams.get("version"));
-    const materials: Record<string, unknown>[] = loaded.materials;
+    const { version, materials: loaded } = await loadMaterials(searchParams.get("version"));
+    const materials: Record<string, unknown>[] = loaded; // indexed by the metric name below
 
     // Filter out materials where the metric value is null
     const validMaterials = materials.filter(
@@ -59,7 +59,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
-      version: loaded.version,
+      version,
       metric,
       stats,
       unit,
