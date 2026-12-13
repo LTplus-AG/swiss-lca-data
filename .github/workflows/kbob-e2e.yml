@@ -8,6 +8,8 @@ on:
       - "app/lib/**"
       - "app/api/**"
       - "middleware.ts"
+      - "app/middleware/**"
+      - "next.config.*"
       - "test/**"
       - "vitest.config.*"
       - "scripts/kbob-*"

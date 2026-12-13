@@ -10,26 +10,36 @@
 set -euo pipefail
 
 api="${KBOB_API:-https://www.lcadata.ch}"
+api="${api%/}"
 output="${GITHUB_OUTPUT:-/dev/stdout}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/stderr}"
 
+# error MESSAGE: a GitHub error annotation. Escaped, so a value in it cannot start another workflow command.
+error() {
+  local m=${1//'%'/%25}
+  m=${m//$'\r'/%0D}
+  echo "::error::${m//$'\n'/%0A}" >&2
+}
+
 # call METHOD PATH TOKEN [BODY]: prints the response body; fails on a non-2xx answer.
+# The token goes to curl on stdin, so it never shows in the process list.
 call() {
-  local body status
+  local body status token=${3//\\/\\\\}
   body=$(mktemp)
-  status=$(curl -sS -o "$body" -w '%{http_code}' --max-time 90 -X "$1" "$api$2" \
-    -H "Authorization: Bearer $3" -H "Content-Type: application/json" ${4:+--data "$4"}) || { rm -f "$body"; return 1; }
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "${token//\"/\\\"}" |
+    curl -sS -K - -o "$body" -w '%{http_code}' --max-time 90 -X "$1" "$api$2" \
+      -H "Content-Type: application/json" ${4:+--data "$4"}) || { rm -f "$body"; return 1; }
   cat "$body"
   rm -f "$body"
   if [[ $status != 2* ]]; then
-    echo "::error::$1 $2 answered $status" >&2
+    error "$1 $2 answered $status"
     return 1
   fi
 }
 
 # A record id names one stored file, e.g. 9.0-9ae2dfecbbc1. Anything else is refused before it is sent.
 record_id() {
-  [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)*-[0-9a-f]{12}$ ]] || { echo "::error::Not a KBOB record id: '${1:-}'" >&2; exit 2; }
+  [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)*-[0-9a-f]{12}$ ]] || { error "Not a KBOB record id: '${1:-}'"; exit 2; }
   echo "$1"
 }
 
@@ -49,7 +59,12 @@ case "${1:-}" in
     record=$(jq -r .record.id <<<"$res")
     needs_approval=$(jq -r '.record.status == "pending"' <<<"$res")
     { echo "status=$status"; echo "record=$record"; echo "needs_approval=$needs_approval"; } >>"$output"
+    # KBOB's text (warnings, material names, the file URL) is untrusted: it is flattened to one line,
+    # capped, and Markdown/HTML-escaped, so it cannot add links, images or callouts to the summary.
     jq -r --arg api "$api" '
+      def md: tostring | gsub("[\\r\\n\\t]+"; " ") | .[0:300] | gsub("(?<c>[\\\\`*_\\[\\]()|<>&!#~])"; "\\\(.c)");
+      def url: tostring | gsub("[\\r\\n\\t ]"; "") | gsub("\\("; "%28") | gsub("\\)"; "%29") | gsub("\\|"; "%7C")
+        | gsub("<"; "%3C") | gsub(">"; "%3E") | gsub("\\["; "%5B") | gsub("\\]"; "%5D") | gsub("`"; "%60") | gsub("\""; "%22");
       def next:
         {"new-version": "New KBOB release. Approve the **approve** job to publish it and make it current.",
          "source-changed": "KBOB published a different file under a label we already have. Approve the **approve** job to publish it.",
@@ -60,19 +75,19 @@ case "${1:-}" in
       "## KBOB \(.record.version): \(.status)\n\n\(next)\n",
       "| | |", "|---|---|",
       "| Record | `\(.record.id)` |",
-      "| Published by KBOB | \(.record.publishedAt // "unknown") |",
+      "| Published by KBOB | \(.record.publishedAt // "unknown" | md) |",
       "| Materials | \(.record.materialsCount) |",
       "| Warnings | \(.record.warnings) |",
-      "| Source file | [xlsx](\(.record.sourceUrl)) |",
+      "| Source file | [xlsx](\(.record.sourceUrl | url)) |",
       "| API | \($api) |",
       (if .changes then
         "\n### Changes against `\(.changes.against)`\n",
         "\(.changes.added) added, \(.changes.removed) removed, \(.changes.changed) changed\n",
-        (.changes.examples[] | "- \(.)")
+        (.changes.examples[] | "- \(md)")
       else empty end),
       (if (.warnings // []) | length > 0 then
         "\n### Warnings\n",
-        (.warnings[:20][] | "- \(.)"),
+        (.warnings[:20][] | "- \(md)"),
         (if (.warnings | length) > 20 then "- ... and \((.warnings | length) - 20) more" else empty end)
       else empty end)
     ' <<<"$res" >>"$summary"

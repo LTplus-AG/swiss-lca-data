@@ -561,6 +561,39 @@ describe("KBOB update path", () => {
     expect(offered.warnings).toEqual([`Could not reload ${record.id}; its warnings and changes are missing here.`]);
   });
 
+  it("reloads the warnings of a pending record another check stored first", async () => {
+    const store = fileStore(ctx.dir);
+    const lost = createKbobPipeline({
+      store: { ...store, addRecord: async (record) => (await store.addRecord(record)) && false },
+      fetch: fakeFetch(),
+      notify: async () => {},
+    });
+    const result = await lost.check();
+    expect(result.status).toBe("awaiting-approval");
+    expect(result.warnings).toHaveLength(result.record.warnings);
+    expect(result.warnings).not.toHaveLength(0);
+  });
+
+  it("offers nothing when the check fails, even with a record pending", async () => {
+    await ctx.pipeline.check();
+    await expect(setupDown().check()).rejects.toBeInstanceOf(KbobUnreachableError);
+    // KBOB's newest file is broken: it declares 8.02 under the 9.0 link.
+    await expect(setup({ [V9_URL]: V9_AS_802 }, ctx.dir).pipeline.check()).rejects.toThrow(/declares version 8.02/);
+  });
+
+  it("names the current dataset when it cannot compare against it", async () => {
+    const { record: current } = await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    writeFileSync(path.join(ctx.dir, current.datasetUrl.replace(/^file:\/\//, "")), "not json");
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    const note = `Could not read ${current.id} to compare against; changes are missing here.`;
+
+    for (const result of [await later.check(), await later.check()]) {
+      expect(result.changes).toBeUndefined();
+      expect(result.warnings[0]).toBe(note);
+      expect(result.warnings).toHaveLength(result.record.warnings + 1);
+    }
+  });
+
   it("does not offer a pending file after a later file under its label was rejected", async () => {
     await ctx.pipeline.check();
     const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z").pipeline;

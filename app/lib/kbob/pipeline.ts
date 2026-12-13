@@ -215,31 +215,33 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const latest = await getState();
     const replacesSameLabel = latest.versions.some((v) => v.version === record.version && v.id !== record.id);
     await notify({ kind: "pending", record, warnings, previous: latest.current, replacesSameLabel });
-    const changes = latest.current ? await changesAgainst(latest.current, materials) : null;
-    return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings, ...(changes && { changes }) };
+    const before = latest.current && (await load(latest.current));
+    return { status: replacesSameLabel ? "source-changed" : "new-version", record, ...review(latest.current, before, materials, warnings) };
   }
 
   /** A known record. A pending one reloads its warnings and changes, so every approve run shows them. */
   async function offer(state: KbobState, record: VersionRecord): Promise<CheckResult> {
     if (record.status !== "pending") return knownResult(state, record);
-    const dataset = await store.getDataset(record).catch((error) => {
-      console.error(`[kbob] could not reload ${record.id}`, error);
-      return null;
-    });
+    const [dataset, before] = await Promise.all([load(record), state.current && load(state.current)]);
     if (!dataset) return { ...knownResult(state, record), warnings: [`Could not reload ${record.id}; its warnings and changes are missing here.`] };
-    const changes = state.current ? await changesAgainst(state.current, dataset.materials) : null;
-    return { ...knownResult(state, record), warnings: dataset.warnings, ...(changes && { changes }) };
+    return { ...knownResult(state, record), ...review(state.current, before, dataset.materials, dataset.warnings) };
   }
 
-  /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
-  async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
+  /** The reviewer's summary is best-effort: a failed read must not fail a check whose record is stored. */
+  async function load(record: VersionRecord) {
     try {
-      const before = await store.getDataset(current);
-      return before && compareMaterials(current.id, before.materials, materials);
+      return await store.getDataset(record);
     } catch (error) {
-      console.error(`[kbob] could not compare against ${current.id}`, error);
+      console.error(`[kbob] could not read ${record.id}`, error);
       return null;
     }
+  }
+
+  /** Warnings and changes against current. A current dataset that could not be read is named, not hidden. */
+  function review(current: VersionRecord | null, before: KbobDataset | null, materials: KbobDataset["materials"], warnings: string[]) {
+    if (!current) return { warnings };
+    if (!before) return { warnings: [`Could not read ${current.id} to compare against; changes are missing here.`, ...warnings] };
+    return { warnings, changes: compareMaterials(current.id, before.materials, materials) };
   }
 
   async function reportFailure<T>(step: string, run: () => Promise<T>): Promise<T> {

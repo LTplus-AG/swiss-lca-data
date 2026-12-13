@@ -114,6 +114,15 @@ describe("approve-version as the GitHub approval job calls it", () => {
     expect(await approve(body)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/already approved/) } });
   });
 
+  it("does not let a stale reject run unpublish an approved backfill", async () => {
+    const { pipeline } = setup({ [V9_URL]: V9_REUPLOAD }, storeDir);
+    const { record } = await pipeline.check();
+    if (record.status === "pending") await pipeline.approve(record.id, { current: false });
+
+    expect(await approve({ action: "reject", version: record.id, onlyPending: true })).toMatchObject({ status: 409 });
+    expect((await pipeline.getState()).versions.find((v) => v.id === record.id)?.status).toBe("approved");
+  });
+
   it("refuses other values for current and onlyPending", async () => {
     expect((await approve({ action: "approve", version: "9.0", current: "sometimes" })).status).toBe(400);
     expect((await approve({ action: "approve", version: "9.0", onlyPending: "yes" })).status).toBe(400);
