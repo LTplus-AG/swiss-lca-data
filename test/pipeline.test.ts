@@ -196,6 +196,18 @@ describe("KBOB update path", () => {
     expect((await pipeline.reject(record.id)).status).toBe("rejected");
   });
 
+  it("decides unless-older on a fresh read, so a later backfill approval cannot move current back", async () => {
+    await ctx.pipeline.check(); // 9.0 pending
+    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { record: backfill } = await pipeline.ingestVersion("8.02");
+    const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
+
+    await pipeline.approve(nine.id, { onlyPending: true, current: "unless-older" });
+    const result = await pipeline.approve(backfill.id, { onlyPending: true, current: "unless-older" });
+    expect(result.current).toBe(false);
+    expect((await pipeline.getState()).current?.id).toBe(nine.id);
+  });
+
   it("approves a backfill from Slack without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");

@@ -17,6 +17,7 @@ export function slackNotifier(webhookUrl: string | undefined, http: typeof fetch
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formatEvent(event)),
+        signal: AbortSignal.timeout(5_000),
       });
       if (!res.ok) console.error(`[kbob] Slack webhook returned ${res.status}`);
     } catch (error) {
@@ -97,7 +98,12 @@ export function verifySlackRequest(opts: {
 export async function replyToSlack(responseUrl: unknown, reply: { replace_original: boolean; text: string }, http: typeof fetch = fetch) {
   if (typeof responseUrl !== "string" || !responseUrl.startsWith("https://hooks.slack.com/")) return;
   try {
-    await http(responseUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reply) });
+    await http(responseUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(reply),
+      signal: AbortSignal.timeout(5_000),
+    });
   } catch (error) {
     console.error("[kbob] Slack response_url failed", error);
   }
