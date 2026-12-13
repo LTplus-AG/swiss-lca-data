@@ -1,7 +1,7 @@
-import { createHmac } from "crypto";
 import { describe, expect, it } from "vitest";
 import { APPROVE_ACTION, REJECT_ACTION, formatEvent, replyToSlack, slackNotifier, verifySlackRequest } from "@/lib/kbob/slack";
 import type { VersionRecord } from "@/lib/kbob";
+import { sign } from "./fixtures";
 
 const record: VersionRecord = {
   id: "9.0-aaaaaaaaaaaa",
@@ -15,10 +15,6 @@ const record: VersionRecord = {
   status: "pending",
   datasetUrl: "https://blob.example/kbob/v1/9.0/dataset.json",
 };
-
-function sign(secret: string, timestamp: string, body: string) {
-  return `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
-}
 
 describe("verifySlackRequest", () => {
   const body = "payload=%7B%7D";

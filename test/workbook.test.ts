@@ -67,11 +67,44 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
     expect(warnings.some((w) => w.startsWith("03.023 ") && w.endsWith(": no declared unit."))).toBe(true);
   });
 
-  it("keeps the legacy shape the live API serves", () => {
-    const m = legacy.find((x) => x.id === "02.002.01")!;
-    expect(Object.keys(m).sort()).toMatchSnapshot();
-    expect(m.group).toBe("Mauersteine");
-    expect(m.density).toBe("1200-2000");
+  it("keeps the legacy shape and values the live API serves", () => {
+    // Every value as it stands in the 02.002.01 row of the V9.0 file.
+    expect(legacy.find((x) => x.id === "02.002.01")).toEqual({
+      id: "02.002.01",
+      uuid: "564C9F25-EE8A-4799-A049-6D26DF586F05",
+      group: "Mauersteine",
+      nameDE: "Kalksandstein, FBB",
+      nameFR: "Grès, FBB",
+      density: "1200-2000",
+      densityMin: 1200,
+      densityMax: 2000,
+      unit: "kg",
+      disposalId: "91.136",
+      disposalNameDE: "Entsorgung, Baumaterialien, mineralisch, unspezifisch",
+      disposalNameFR: "Élimination, matériaux de construction, minéral, non spécifique",
+      ubp21Total: 196,
+      ubp21Production: 153,
+      ubp21Disposal: 42.5,
+      gwpTotal: 0.115,
+      gwpProduction: 0.102,
+      gwpDisposal: 0.0127,
+      biogenicCarbon: 0,
+      primaryEnergyTotal: 0.35,
+      primaryEnergyProductionTotal: 0.295,
+      primaryEnergyProductionEnergetic: 0.295,
+      primaryEnergyProductionMaterial: 0,
+      primaryEnergyDisposal: 0.0548,
+      primaryEnergyRenewableTotal: 0.0347,
+      primaryEnergyRenewableProductionTotal: 0.0325,
+      primaryEnergyRenewableProductionEnergetic: 0.0325,
+      primaryEnergyRenewableProductionMaterial: 0,
+      primaryEnergyRenewableDisposal: 0.00221,
+      primaryEnergyNonRenewableTotal: 0.315,
+      primaryEnergyNonRenewableProductionTotal: 0.263,
+      primaryEnergyNonRenewableProductionEnergetic: 0.263,
+      primaryEnergyNonRenewableProductionMaterial: 0,
+      primaryEnergyNonRenewableDisposal: 0.0526,
+    });
     expect(legacy.find((x) => x.id === "05.004.01")!.density).toBeNull(); // "-" in the file
   });
 });

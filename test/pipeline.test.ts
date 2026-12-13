@@ -4,17 +4,8 @@ import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { PAGE, V802_URL, V9, V9_AS_802, V9_REUPLOAD, V9_URL } from "./fixtures";
+import { fakeFetch, V802_URL, V9, V9_AS_802, V9_REUPLOAD, V9_URL } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
-
-/** A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else. */
-function fakeFetch(files: Record<string, Uint8Array | string>) {
-  const served: Record<string, Uint8Array | string> = { [KBOB_PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
-  return (async (input: RequestInfo | URL) => {
-    const body = served[String(input)];
-    return body === undefined ? new Response("not found", { status: 404 }) : new Response(body);
-  }) as typeof fetch;
-}
 
 /** A pipeline over a store directory; pass `dir` to simulate a later run on the same store. */
 function setup(
@@ -223,7 +214,7 @@ describe("KBOB update path", () => {
   it("backfills an older version without moving current, and rolls back to it", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
-    // V9.0 bytes stand in for V8.02: only the version bookkeeping matters here.
+    // V9.0 data in a file labelled 8.02: only the version bookkeeping matters here.
     const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
 
     await pipeline.ingestVersion("8.02");
