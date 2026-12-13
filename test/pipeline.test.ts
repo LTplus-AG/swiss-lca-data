@@ -255,13 +255,6 @@ describe("KBOB update path", () => {
     expect(await store.tryLock()).not.toBeNull(); // released after the decision
   });
 
-  it("answers an unknown version with UnknownVersionError even while the lock is held", async () => {
-    await ctx.pipeline.check();
-    await fileStore(ctx.dir).tryLock();
-    await expect(ctx.pipeline.approve("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
-    await expect(ctx.pipeline.reject("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
-  });
-
   it("never lets a concurrent check overwrite a stored record or its decision", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id);
@@ -342,9 +335,11 @@ describe("KBOB update path", () => {
     expect(await bob).toEqual({ replace_original: true, text: "KBOB 9.0 is already rejected." });
   });
 
-  it("refuses unknown versions", async () => {
-    await expect(ctx.pipeline.approve("42.0")).rejects.toThrow(/Unknown KBOB version/);
-    await expect(ctx.pipeline.ingestVersion("42.0")).rejects.toThrow(/Unknown KBOB version/);
+  it("refuses unknown versions, even while the decision lock is held", async () => {
+    await expect(ctx.pipeline.ingestVersion("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
+    await fileStore(ctx.dir).tryLock(); // never released
+    await expect(ctx.pipeline.approve("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
+    await expect(ctx.pipeline.reject("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
     expect(ctx.events.filter((e) => e.kind === "failed")).toEqual([]); // a typo is not a pipeline failure
   });
 });
