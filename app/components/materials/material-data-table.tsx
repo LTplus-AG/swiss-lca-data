@@ -32,7 +32,7 @@ import {
   SlidersHorizontal,
   History,
 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Select,
   SelectContent,
@@ -223,12 +223,14 @@ export function MaterialsTableComponent() {
     );
   }, [columns, columnSearchTerm]);
 
-  // Update fetchAllMaterials function to use pagination
-  // Only the newest request may update state; older responses are dropped.
-  const latestRequest = useRef(0);
-  const fetchMaterials = async (currentPage: number) => {
-    const requestId = ++latestRequest.current;
-    const isStale = () => requestId !== latestRequest.current;
+  // The effect aborts the previous request, so only the newest one updates state.
+  const fetchMaterials = async (currentPage: number, signal: AbortSignal) => {
+    const fail = (message: string) => {
+      setFetchError(message);
+      setAllMaterials([]);
+      setDisplayedMaterials([]);
+      setTotalPages(1);
+    };
     try {
       setLoading(true);
       setFetchError(null);
@@ -239,9 +241,10 @@ export function MaterialsTableComponent() {
 
       const response = await fetch(
         `/api/kbob/materials?page=${currentPage}&pageSize=${pageSizeParam}${searchQuery}${versionParam}`,
+        { signal },
       );
       const data = await response.json();
-      if (isStale()) return;
+      if (signal.aborted) return; // a body already read can still resolve after abort
 
       if (response.ok && data.success) {
         setAllMaterials(data.materials);
@@ -250,26 +253,21 @@ export function MaterialsTableComponent() {
         setPage(data.currentPage);
       } else {
         console.error("Materials request failed:", response.status, data);
-        setFetchError(response.status === 429 ? "Too many requests. Try again in a few minutes." : "Could not load materials.");
-        setAllMaterials([]);
-        setDisplayedMaterials([]);
-        setTotalPages(1);
+        fail(response.status === 429 ? "Too many requests. Try again in a few minutes." : "Could not load materials.");
       }
     } catch (error) {
-      if (isStale()) return;
+      if (signal.aborted) return;
       console.error("Error fetching materials:", error);
-      setFetchError("Could not load materials.");
-      setAllMaterials([]);
-      setDisplayedMaterials([]);
-      setTotalPages(1);
+      fail("Could not load materials.");
     } finally {
-      if (!isStale()) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
-  // Update useEffect to use the new fetch function
   useEffect(() => {
-    fetchMaterials(page);
+    const controller = new AbortController();
+    fetchMaterials(page, controller.signal);
+    return () => controller.abort();
   }, [page, debouncedSearch, pageSize, selectedVersion]);
 
   // Add pagination range function
