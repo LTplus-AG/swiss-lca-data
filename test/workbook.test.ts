@@ -1,10 +1,7 @@
-import { readFileSync } from "fs";
-import path from "path";
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
+import { V9 } from "./fixtures";
 import { KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber } from "@/lib/kbob/workbook";
-
-const V9 = readFileSync(path.join(__dirname, "fixtures/kbob-v9.0.xlsx"));
 
 /** Load V9.0, change the material sheet, write it back to bytes. */
 function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
@@ -97,7 +94,7 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
       const header = rows.findIndex((r) => String(r[0] ?? "").startsWith("ID-Nummer"));
       rows[header + 5][10] = "MJ";
     });
-    expect(() => parseKbobWorkbook(changed)).toThrow(/unit column 11 is "MJ"/);
+    expect(() => parseKbobWorkbook(changed)).toThrow(/row \+5 column 11 is "MJ"/);
   });
 
   it("fails without the material sheet", () => {

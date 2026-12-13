@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac } from "crypto";
+import { safeEqual } from "../auth";
 import type { KbobEvent } from "./pipeline";
 
 export const APPROVE_ACTION = "approve_kbob_ingestion";
@@ -81,7 +82,5 @@ export function verifySlackRequest(opts: {
   const now = opts.nowSeconds ?? Math.floor(Date.now() / 1000);
   if (!/^\d+$/.test(timestamp) || Math.abs(now - Number(timestamp)) > 300) return false;
   const expected = `v0=${createHmac("sha256", signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signature);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return safeEqual(expected, signature);
 }

@@ -1,9 +1,6 @@
-import { readFileSync } from "fs";
-import path from "path";
 import { describe, expect, it } from "vitest";
+import { PAGE } from "./fixtures";
 import { compareVersions, findPublications, normalizeVersion } from "@/lib/kbob/publications";
-
-const PAGE = readFileSync(path.join(__dirname, "fixtures/kbob-page-2026-12-13.html"), "utf8");
 
 describe("findPublications on the KBOB page as of 2026-12-13", () => {
   const publications = findPublications(PAGE);

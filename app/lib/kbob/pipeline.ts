@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
 import { findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
-import type { KbobStore, StoreState, VersionRecord } from "./store";
+import type { KbobStore, VersionRecord, VersionStatus } from "./store";
 import { parseKbobWorkbook } from "./workbook";
 
 export type KbobEvent =
@@ -27,6 +27,12 @@ export type KbobPipelineDeps = {
   notify?: (event: KbobEvent) => Promise<void>;
   now?: () => Date;
   pageUrl?: string;
+};
+
+const STATUS_WHEN_KNOWN: Record<VersionStatus, CheckResult["status"]> = {
+  pending: "awaiting-approval",
+  rejected: "rejected-before",
+  approved: "approved-not-current",
 };
 
 /** Below this many materials a file is treated as broken, not as a new release. */
@@ -64,7 +70,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   /** Parse, validate and store one file as a pending version. Never touches `current`. */
-  async function store_(publication: Publication, bytes: Uint8Array, sha256: string) {
+  async function storePending(publication: Publication, bytes: Uint8Array, sha256: string) {
     const { materials, legacy, warnings } = parseKbobWorkbook(bytes);
     if (materials.length < MIN_MATERIALS) {
       throw new Error(`Version ${publication.version} has ${materials.length} materials, expected at least ${MIN_MATERIALS}.`);
@@ -105,7 +111,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     }
     await store.setState({
       ...state,
-      pending: record.version,
       versions: [...state.versions.filter((v) => v.version !== record.version), record],
     });
     return { record, warnings };
@@ -130,14 +135,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const record = { ...found, status };
     await store.setState({
       current: makeCurrent ? record.version : state.current,
-      pending: state.pending === record.version ? null : state.pending,
       versions: state.versions.map((v) => (v.version === record.version ? record : v)),
     });
     return { record, previous: state.current };
   }
 
   async function resolve(version: string): Promise<VersionRecord | null> {
-    const state: StoreState = await store.getState();
+    const state = await store.getState();
     const wanted = version === "current" ? state.current : normalizeVersion(version);
     // Pending and rejected datasets are never served.
     return state.versions.find((v) => v.version === wanted && v.status === "approved") ?? null;
@@ -167,18 +171,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
           return { status: "source-changed", record: known };
         }
         if (known) {
-          const status =
-            state.current === known.version
-              ? "up-to-date"
-              : known.status === "pending"
-                ? "awaiting-approval"
-                : known.status === "rejected"
-                  ? "rejected-before"
-                  : "approved-not-current";
+          const status = state.current === known.version ? "up-to-date" : STATUS_WHEN_KNOWN[known.status];
           return { status, record: known };
         }
 
-        const { record, warnings } = await store_(latest, bytes, sha256);
+        const { record, warnings } = await storePending(latest, bytes, sha256);
         await notify({ kind: "pending", record, warnings, previous: state.current });
         return { status: "new-version", record };
       }),
@@ -194,7 +191,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const { bytes, sha256 } = await download(publication);
         const known = (await store.getState()).versions.find((v) => v.version === publication.version);
         if (known?.sha256 === sha256) return { record: known, warnings: [] as string[] };
-        return store_(publication, bytes, sha256);
+        return storePending(publication, bytes, sha256);
       }),
 
     /**

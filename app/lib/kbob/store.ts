@@ -19,11 +19,8 @@ export type VersionRecord = {
 
 export type StoreState = {
   current: string | null;
-  pending: string | null;
   versions: VersionRecord[];
 };
-
-export type StoredFiles = { datasetUrl: string };
 
 /**
  * Where datasets and the version pointer live. Datasets are written once and
@@ -32,17 +29,20 @@ export type StoredFiles = { datasetUrl: string };
 export interface KbobStore {
   getState(): Promise<StoreState>;
   setState(state: StoreState): Promise<void>;
-  putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<StoredFiles>;
+  putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
 }
 
-export const EMPTY_STATE: StoreState = { current: null, pending: null, versions: [] };
+const EMPTY_STATE: StoreState = { current: null, versions: [] };
 
 /** Content-addressed: a re-published file under the same version label gets its own path. */
 function datasetKey(dataset: KbobDataset) {
   return `kbob/v1/${dataset.source.version}-${dataset.source.sha256.slice(0, 12)}`;
 }
+
+/** The legacy-shape file is stored next to dataset.json. */
+const legacyUrl = (record: VersionRecord) => record.datasetUrl.replace(/dataset\.json$/, "legacy.json");
 
 export function fileStore(dir: string): KbobStore {
   const file = (...parts: string[]) => path.join(dir, ...parts);
@@ -77,7 +77,7 @@ export function fileStore(dir: string): KbobStore {
       return readJson<KbobDataset>(fromUrl(record.datasetUrl));
     },
     async getLegacy(record) {
-      return readJson<LegacyMaterial[]>(fromUrl(record.datasetUrl).replace(/dataset\.json$/, "legacy.json"));
+      return readJson<LegacyMaterial[]>(fromUrl(legacyUrl(record)));
     },
   };
 }
@@ -86,16 +86,20 @@ const STATE_KEY = "kbob:v1:state";
 
 /** Vercel KV holds the state, Vercel Blob the datasets (public, CDN-served). */
 export function vercelStore(): KbobStore {
-  // Datasets are immutable, so a warm function can keep them.
-  const cache = new Map<string, unknown>();
-  const fetchJson = async <T>(url: string): Promise<T | null> => {
-    if (cache.has(url)) return cache.get(url) as T;
-    const res = await fetch(url);
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`Blob fetch ${url} failed: ${res.status}`);
-    const value = (await res.json()) as T;
-    cache.set(url, value);
-    return value;
+  // Datasets are immutable, so a warm function can keep them. Promises, so
+  // concurrent cold requests share one fetch.
+  const cache = new Map<string, Promise<unknown>>();
+  const fetchJson = <T>(url: string): Promise<T | null> => {
+    if (!cache.has(url)) {
+      const pending = fetch(url).then(async (res) => {
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error(`Blob fetch ${url} failed: ${res.status}`);
+        return res.json();
+      });
+      pending.catch(() => cache.delete(url)); // retry after a failure
+      cache.set(url, pending);
+    }
+    return cache.get(url) as Promise<T | null>;
   };
 
   return {
@@ -126,7 +130,7 @@ export function vercelStore(): KbobStore {
       return fetchJson<KbobDataset>(record.datasetUrl);
     },
     getLegacy(record) {
-      return fetchJson<LegacyMaterial[]>(record.datasetUrl.replace(/dataset\.json$/, "legacy.json"));
+      return fetchJson<LegacyMaterial[]>(legacyUrl(record));
     },
   };
 }

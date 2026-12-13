@@ -3,8 +3,8 @@ import { slackNotifier } from "./slack";
 import { fileStore, vercelStore } from "./store";
 
 export * from "./dataset";
-export { createKbobPipeline, UnknownVersionError, type CheckResult, type KbobEvent, type KbobPipeline } from "./pipeline";
-export { fileStore, vercelStore, type KbobStore, type StoreState, type VersionRecord } from "./store";
+export { createKbobPipeline, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
+export { fileStore, type KbobStore, type VersionRecord } from "./store";
 
 let instance: KbobPipeline | null = null;
 

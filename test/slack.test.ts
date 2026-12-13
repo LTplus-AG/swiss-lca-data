@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { describe, expect, it } from "vitest";
-import { APPROVE_ACTION, formatEvent, slackNotifier, verifySlackRequest } from "@/lib/kbob/slack";
+import { APPROVE_ACTION, REJECT_ACTION, formatEvent, slackNotifier, verifySlackRequest } from "@/lib/kbob/slack";
 import type { VersionRecord } from "@/lib/kbob";
 
 const record: VersionRecord = {
@@ -45,7 +45,7 @@ describe("Slack messages", () => {
     const actions = (message.blocks as any[]).find((b) => b.type === "actions").elements;
     expect(actions.map((a: any) => [a.action_id, a.value])).toEqual([
       [APPROVE_ACTION, "9.0"],
-      ["reject_kbob_ingestion", "9.0"],
+      [REJECT_ACTION, "9.0"],
     ]);
     expect(JSON.stringify(message)).toContain("row 9: no unit.");
   });

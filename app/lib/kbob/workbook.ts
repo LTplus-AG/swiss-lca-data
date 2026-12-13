@@ -44,51 +44,45 @@ const COL = {
   disposalFR: 30,
 } as const;
 
-// What the header block must say. Checked before any row is read, so a moved
-// column fails the import instead of silently shifting values.
-const HEADER_LABELS: [number, RegExp][] = [
-  [COL.id, /^ID-Nummer/i],
-  [COL.uuid, /^UUID/i],
-  [COL.nameDE, /^BAUMATERIALIEN/i],
-  [COL.disposalId, /Entsorgung/i],
-  [COL.density, /^Rohdichte/i],
-  [COL.unit, /^Bezug/i],
-  [COL.ubpTotal, /^UBP/i],
-  [COL.peTotal, /^Primärenergie/i],
-  [COL.gwpTotal, /^Treibhausgas/i],
-  [COL.biogenicCarbon, /^Biogener Kohlenstoff/i],
-  [COL.nameFR, /^MATÉRIAUX/i],
-];
-// Row 1 and 3 below the header name the energy column groups.
-const GROUP_LABELS: [number, number, RegExp][] = [
+// What the header block must say, as [row below the header row, column, expected].
+// Checked before any row is read, so a moved column fails the import instead
+// of silently shifting values. A string must match exactly (units).
+const LAYOUT: [number, number, RegExp | string][] = [
+  [0, COL.id, /^ID-Nummer/i],
+  [0, COL.uuid, /^UUID/i],
+  [0, COL.nameDE, /^BAUMATERIALIEN/i],
+  [0, COL.disposalId, /Entsorgung/i],
+  [0, COL.density, /^Rohdichte/i],
+  [0, COL.unit, /^Bezug/i],
+  [0, COL.ubpTotal, /^UBP/i],
+  [0, COL.peTotal, /^Primärenergie/i],
+  [0, COL.gwpTotal, /^Treibhausgas/i],
+  [0, COL.biogenicCarbon, /^Biogener Kohlenstoff/i],
+  [0, COL.nameFR, /^MATÉRIAUX/i],
   [1, COL.peTotal, /^gesamt/i],
   [1, COL.peRenTotal, /^erneuerbar/i],
   [1, COL.peNonRenTotal, /^nicht erneuerbar/i],
-];
-const SUBHEADER_LABELS: [number, RegExp][] = [
-  [COL.ubpTotal, /^Total/],
-  [COL.ubpProd, /^Herstellung/],
-  [COL.ubpDisp, /^Entsorgung/],
-  [COL.peRenTotal, /^Total/],
-  [COL.peRenProd, /^Herstellung total/],
-  [COL.peRenProdEnergetic, /^Herstellung energetisch/],
-  [COL.peRenProdMaterial, /^Herstellung stofflich/],
-  [COL.peRenDisp, /^Entsorgung/],
-  [COL.peNonRenTotal, /^Total/],
-  [COL.peNonRenProd, /^Herstellung total/],
-  [COL.peNonRenProdEnergetic, /^Herstellung energetisch/],
-  [COL.peNonRenProdMaterial, /^Herstellung stofflich/],
-  [COL.peNonRenDisp, /^Entsorgung/],
-  [COL.gwpTotal, /^Total/],
-  [COL.gwpProd, /^Herstellung/],
-  [COL.gwpDisp, /^Entsorgung/],
-];
-const UNIT_LABELS: [number, string][] = [
-  [COL.ubpTotal, "UBP"],
-  [COL.peTotal, "kWh oil-eq"],
-  [COL.peNonRenDisp, "kWh oil-eq"],
-  [COL.gwpTotal, "kg CO2-eq"],
-  [COL.biogenicCarbon, "kg C"],
+  [3, COL.ubpTotal, /^Total/],
+  [3, COL.ubpProd, /^Herstellung/],
+  [3, COL.ubpDisp, /^Entsorgung/],
+  [3, COL.peRenTotal, /^Total/],
+  [3, COL.peRenProd, /^Herstellung total/],
+  [3, COL.peRenProdEnergetic, /^Herstellung energetisch/],
+  [3, COL.peRenProdMaterial, /^Herstellung stofflich/],
+  [3, COL.peRenDisp, /^Entsorgung/],
+  [3, COL.peNonRenTotal, /^Total/],
+  [3, COL.peNonRenProd, /^Herstellung total/],
+  [3, COL.peNonRenProdEnergetic, /^Herstellung energetisch/],
+  [3, COL.peNonRenProdMaterial, /^Herstellung stofflich/],
+  [3, COL.peNonRenDisp, /^Entsorgung/],
+  [3, COL.gwpTotal, /^Total/],
+  [3, COL.gwpProd, /^Herstellung/],
+  [3, COL.gwpDisp, /^Entsorgung/],
+  [5, COL.ubpTotal, "UBP"],
+  [5, COL.peTotal, "kWh oil-eq"],
+  [5, COL.peNonRenDisp, "kWh oil-eq"],
+  [5, COL.gwpTotal, "kg CO2-eq"],
+  [5, COL.biogenicCarbon, "kg C"],
 ];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -174,7 +168,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     if (!unit) warnings.push(`${line}: no declared unit.`);
     if (!hasAnyValue(material.totals)) warnings.push(`${line}: no indicator values.`);
     materials.push(material);
-    legacy.push(toLegacy(material, id ?? "", uuid, n));
+    legacy.push(toLegacy(material, uuid, n));
   }
 
   if (materials.length === 0) throw new KbobLayoutError("No material rows found.");
@@ -182,9 +176,9 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
 }
 
 // Legacy keeps the UUID's case as KBOB wrote it: IfcLCA keys its cache on it.
-function toLegacy(m: KbobMaterial, id: string, sourceUuid: string, n: (col: number) => number | null): LegacyMaterial {
+function toLegacy(m: KbobMaterial, sourceUuid: string, n: (col: number) => number | null): LegacyMaterial {
   return {
-    id,
+    id: m.kbobId,
     uuid: sourceUuid,
     group: m.group.name.de,
     nameDE: m.name.de,
@@ -222,20 +216,11 @@ function toLegacy(m: KbobMaterial, id: string, sourceUuid: string, n: (col: numb
 }
 
 function checkLayout(rows: Row[], headerIndex: number) {
-  const problems: string[] = [];
-  const at = (offset: number, col: number) => (text(rows[headerIndex + offset]?.[col]) ?? "").replace(/\s+/g, " ");
-  for (const [col, re] of HEADER_LABELS) {
-    if (!re.test(at(0, col))) problems.push(`header column ${col + 1} is "${at(0, col)}", expected ${re}`);
-  }
-  for (const [offset, col, re] of GROUP_LABELS) {
-    if (!re.test(at(offset, col))) problems.push(`group label column ${col + 1} is "${at(offset, col)}", expected ${re}`);
-  }
-  for (const [col, re] of SUBHEADER_LABELS) {
-    if (!re.test(at(3, col))) problems.push(`subheader column ${col + 1} is "${at(3, col)}", expected ${re}`);
-  }
-  for (const [col, unit] of UNIT_LABELS) {
-    if (at(5, col) !== unit) problems.push(`unit column ${col + 1} is "${at(5, col)}", expected "${unit}"`);
-  }
+  const problems = LAYOUT.flatMap(([offset, col, expected]) => {
+    const found = (text(rows[headerIndex + offset]?.[col]) ?? "").replace(/\s+/g, " ");
+    const ok = typeof expected === "string" ? found === expected : expected.test(found);
+    return ok ? [] : [`row +${offset} column ${col + 1} is "${found}", expected ${typeof expected === "string" ? `"${expected}"` : expected}`];
+  });
   if (problems.length) throw new KbobLayoutError(`Unknown KBOB layout: ${problems.join("; ")}`);
 }
 
