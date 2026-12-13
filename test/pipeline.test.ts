@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createKbobPipeline, fileStore, type KbobEvent } from "@/lib/kbob";
+import { createKbobPipeline, fileStore, isRecordId, type KbobEvent } from "@/lib/kbob";
 import { PAGE, V802_URL, V9, V9_URL } from "./fixtures";
 
 const PAGE_URL = "https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich";
@@ -111,6 +111,12 @@ describe("KBOB update path", () => {
     const { id: _dropped, ...old } = JSON.parse(readFileSync(file, "utf8"));
     writeFileSync(file, JSON.stringify(old));
     expect((await ctx.pipeline.getDataset(record.id))!.id).toBe(record.id);
+  });
+
+  it("tells record ids from labels", async () => {
+    const { record } = await ctx.pipeline.check();
+    expect(isRecordId(record.id)).toBe(true);
+    for (const ref of ["9.0", "current", "9.0-xyz"]) expect(isRecordId(ref)).toBe(false);
   });
 
   it("does not propose a rejected release again", async () => {

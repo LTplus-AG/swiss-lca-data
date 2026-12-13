@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
-import { kbob } from "@/lib/kbob";
+import { isRecordId, kbob } from "@/lib/kbob";
 
 /**
  * Content behind a record id never changes, but a record can be unpublished,
  * so even id responses are cached for a day, not forever. Labels and "current" move.
  */
 const BY_ID = "public, max-age=86400, s-maxage=86400";
-/** `<label>-<12 hex>`, as made by recordId(). */
-const RECORD_ID = /^\d+(\.\d+)*-[0-9a-f]{12}$/;
-
 export const MOVING = "public, max-age=0, s-maxage=300, stale-while-revalidate=3600";
 
 /**
@@ -17,7 +14,7 @@ export const MOVING = "public, max-age=0, s-maxage=300, stale-while-revalidate=3
  */
 export async function datasetResponse(ref: string, { download = false } = {}) {
   // A download URL names one immutable file, so it only answers to a record id.
-  if (download && !RECORD_ID.test(ref)) return NextResponse.json({ error: `"${ref}" is not a dataset id.` }, { status: 404 });
+  if (download && !isRecordId(ref)) return NextResponse.json({ error: `"${ref}" is not a dataset id.` }, { status: 404 });
   try {
     const dataset = await kbob().getDataset(ref);
     if (!dataset) {

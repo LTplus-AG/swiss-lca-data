@@ -35,9 +35,14 @@ export interface KbobStore {
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
 }
 
+const ID_HASH_LENGTH = 12;
+
 export function recordId(version: string, sha256: string) {
-  return `${version}-${sha256.slice(0, 12)}`;
+  return `${version}-${sha256.slice(0, ID_HASH_LENGTH)}`;
 }
+
+/** Whether `ref` has the shape recordId() makes (as opposed to a label or "current"). */
+export const isRecordId = (ref: string) => new RegExp(`^.+-[0-9a-f]{${ID_HASH_LENGTH}}$`).test(ref);
 
 const datasetKey = (dataset: KbobDataset) => `kbob/v1/${dataset.id}`;
 
