@@ -390,11 +390,11 @@ describe("KBOB update path", () => {
     expect((await unlisted.getState()).current?.id).toBe(replacement.id);
   });
 
-  it("lets Slack make a file current on a label KBOB no longer lists when nothing is current", async () => {
+  it("does not let Slack make a file current over an approved holder on a label KBOB no longer lists", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
     const unlisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02") }, ctx.dir).pipeline;
-    expect(await unlisted.approve(original.id, slack)).toMatchObject({ current: true, superseded: true });
+    expect(await unlisted.approve(original.id, slack)).toMatchObject({ current: false, superseded: true, replaced: false });
   });
 
   it("keeps a superseded current record superseded on an admin re-approve without current", async () => {

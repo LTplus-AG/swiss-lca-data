@@ -319,8 +319,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * - Otherwise (an admin approve, which never asks KBOB, or a label KBOB no longer lists), a record
      *   takes its label if an admin makes it current or no other approved file holds the label, and
      *   is `superseded` otherwise. Slack makes it current only if its label is not older than
-     *   current's and either no other approved file holds the label or nothing is current. A current
-     *   record keeps what it had. To move a held label without asking KBOB, make the right file current,
+     *   current's and no other approved file holds the label. A current record keeps what it had. To move a held label without asking KBOB, make the right file current,
      *   then current again what should be current.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
@@ -339,7 +338,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const labelHeld = holders.length > 0;
         // With nothing current, any approved file beats serving none, unless another approved file holds the label.
         const makeCurrent = unlessOlder
-          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld || !state.current)
+          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
           : options.current !== false;
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
@@ -358,7 +357,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         }
         const current = makeCurrent || wasCurrent;
         await notify({ kind: "approved", record, previous: state.current, current });
-        // `replaced`: KBOB serves another file under the label. Otherwise a superseded record lost to an approved holder.
+        // `replaced`: KBOB said it serves another file (Slack only; an admin approve never asks).
+        // A superseded record that is not `replaced` lost to an approved holder.
         return { record, current, superseded: !labelsFile, replaced };
       }),
 
