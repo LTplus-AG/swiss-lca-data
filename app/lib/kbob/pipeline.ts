@@ -325,7 +325,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
-        // A Slack approval waits for KBOB to answer; an admin approve does not ask.
+        // Slack waits for KBOB when the label is shared and not older; an admin approve never asks.
         const askKbob = unlessOlder && notOlder && sameLabel.length > 0;
         const served = !askKbob || (await servedSha256(found.version)) === found.sha256;
         const superseded = !served;

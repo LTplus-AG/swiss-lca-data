@@ -407,8 +407,10 @@ describe("KBOB update path", () => {
     const { original } = await ingestReplacementThenOriginal();
     const down = setupDown();
 
-    await expect(down.approve(original.id, { onlyPending: true, current: "unless-older" })).rejects.toThrow(/Try again/);
-    expect((await down.getState()).current).toBeNull();
+    await expect(down.approve(original.id, { onlyPending: true, current: "unless-older" })).rejects.toBeInstanceOf(KbobUnreachableError);
+    const state = await down.getState();
+    expect(state.current).toBeNull();
+    expect(state.versions.find((v) => v.id === original.id)?.status).toBe("pending");
     expect((await down.approve(original.id)).current).toBe(true);
   });
 
