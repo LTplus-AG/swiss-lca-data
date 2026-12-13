@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
-import { mutateV9, V9 } from "./fixtures";
+import { mutateV9, V9, withTitle } from "./fixtures";
 import { KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber } from "@/lib/kbob/workbook";
 
 describe("parseKbobWorkbook on the published V9.0 file", () => {
@@ -9,7 +9,7 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
 
   it("reads the version the file declares", () => {
     expect(version).toBe("9.0");
-    const declaring = (title: string) => parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = title))).version;
+    const declaring = (title: string) => parseKbobWorkbook(withTitle(title)).version;
     expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6")).toBe("6.0");
     expect(declaring("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
     expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6.")).toBe("6.0");
@@ -137,7 +137,7 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
   });
 
   it("fails when the file does not declare its version", () => {
-    expect(() => parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = "KBOB/ecobau-Liste 2022")))).toThrow(/declares no version/);
+    expect(() => parseKbobWorkbook(withTitle("KBOB/ecobau-Liste 2022"))).toThrow(/declares no version/);
   });
 
   it("fails when a material's ID does not belong to the group heading above it", () => {

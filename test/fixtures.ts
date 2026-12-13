@@ -26,6 +26,9 @@ export function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
   return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
 }
 
+/** V9.0 with another title in P1, the cell where every release declares its version. */
+export const withTitle = (title: string) => mutateV9((rows) => void (rows[0][15] = title));
+
 /** A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else. */
 export function fakeFetch(files: Record<string, Uint8Array | string> = {}) {
   const served: Record<string, Uint8Array | string> = { [KBOB_PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
