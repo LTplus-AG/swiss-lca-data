@@ -35,6 +35,7 @@ export type KbobState = { current: VersionRecord | null; versions: VersionRecord
 export type KbobPipelineDeps = {
   store: KbobStore;
   fetch?: typeof fetch;
+  /** Must not throw: a failed notification is logged, never a reason to stop the pipeline. */
   notify: (event: KbobEvent) => Promise<void>;
   now?: () => Date;
 };
@@ -245,7 +246,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       reportFailure("check", async () => {
         // Remind about everything already pending first, so a lost Slack message cannot leave a
         // release waiting unseen, even when today's file fails. All at once: a slow Slack then
-        // costs one 5 s timeout, not one per record, inside the 60 s limit. (notify never throws.)
+        // costs one 5 s timeout, not one per record, inside the 60 s limit.
         const state = await getState();
         await Promise.all(state.versions.filter((v) => v.status === "pending").map((r) => notifyPending(state, r, [], true)));
         return ingest((await listPublications())[0]);

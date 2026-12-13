@@ -89,10 +89,12 @@ describe("KBOB update path", () => {
     await setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline.ingestVersion("8.02"); // 8.02 pending
     let inFlight = 0;
     let most = 0;
+    const reminded: string[] = [];
     const slow = createKbobPipeline({
       store: fileStore(ctx.dir),
       fetch: fakeFetch(),
-      notify: async () => {
+      notify: async (e) => {
+        if (e.kind === "pending" && e.reminder) reminded.push(e.record.version);
         most = Math.max(most, ++inFlight);
         await new Promise((r) => setTimeout(r, 20));
         inFlight--;
@@ -100,6 +102,7 @@ describe("KBOB update path", () => {
     });
     await slow.check();
     expect(most).toBe(2);
+    expect(reminded.sort()).toEqual(["8.02", "9.0"]);
   });
 
   it("still reminds about pending records when the newest file is broken", async () => {
