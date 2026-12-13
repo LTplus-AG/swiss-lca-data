@@ -49,7 +49,9 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
  * check (cron) -> pending -> approve or reject (Slack or admin) -> current.
  *
  * A version is referred to by its KBOB label ("9.0") or by record id
- * ("9.0-9ae2dfecbbc1"). A label picks the current record, else the newest one.
+ * ("9.0-9ae2dfecbbc1"). For reads a label picks the current record, else the
+ * newest approved one. Approve and reject by label act on a pending record
+ * first, so a re-published file under a known label can be approved by label.
  */
 export function createKbobPipeline(deps: KbobPipelineDeps) {
   const { store } = deps;
@@ -144,15 +146,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     try {
       return await run();
     } catch (error) {
+      // A caller asking for a version KBOB does not list is not a pipeline failure.
+      if (error instanceof UnknownVersionError) throw error;
       await notify({ kind: "failed", step, error: error instanceof Error ? error.message : String(error) });
       throw error;
     }
   }
 
-  /** The record an approve/reject acts on, or throw. */
+  /** The record an approve/reject acts on (pending first), or throw. */
   async function findForAction(ref: string, onlyPending = false) {
     const state = await getState();
-    const found = pick(state, ref, onlyPending ? (v) => v.status === "pending" : undefined);
+    const found = pick(state, ref, (v) => v.status === "pending") ?? (onlyPending ? null : pick(state, ref));
     if (!found) throw onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
     return { state, found };
   }
@@ -193,12 +197,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * Publish a stored version. By default it also becomes current, which is
      * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
+     * `"unless-older"` makes it current only if its label is not older than
+     * the current one (Slack buttons, so approving a backfill keeps 9.0 current).
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
-    async approve(ref: string, options: { current?: boolean; onlyPending?: boolean } = {}) {
+    async approve(ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) {
       const { state, found } = await findForAction(ref, options.onlyPending);
       const record = { ...found, status: "approved" as const };
-      const makeCurrent = options.current ?? true;
+      const makeCurrent =
+        options.current === "unless-older"
+          ? !state.current || compareVersions(found.version, state.current.version) >= 0
+          : (options.current ?? true);
       await store.putRecord(record);
       if (makeCurrent) await store.setCurrent(record.id);
       await notify({ kind: "approved", record, previous: state.current, current: makeCurrent });

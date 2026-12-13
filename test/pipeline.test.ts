@@ -94,7 +94,7 @@ describe("KBOB update path", () => {
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(approved.sha256);
     expect((await later.pipeline.check()).status).toBe("awaiting-approval");
 
-    await later.pipeline.approve(result.record.id);
+    await later.pipeline.approve("9.0"); // a label acts on the pending record, not the current one
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(result.record.sha256);
     expect((await later.pipeline.getDataset("9.0"))!.source.sha256).toBe(result.record.sha256);
   });
@@ -104,6 +104,29 @@ describe("KBOB update path", () => {
     await ctx.pipeline.approve(record.id, { onlyPending: true });
     await expect(ctx.pipeline.approve(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
     await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
+  });
+
+  it("rejects a re-published file by label without touching the current record", async () => {
+    await ctx.pipeline.check();
+    const approved = await ctx.pipeline.approve("9.0");
+    const changed = Uint8Array.from(V9);
+    changed[changed.length - 10] ^= 0xff;
+    const later = setup({ [V9_URL]: changed }, ctx.dir);
+    const { record } = await later.pipeline.check();
+
+    expect((await later.pipeline.reject("9.0")).id).toBe(record.id);
+    expect((await later.pipeline.getState()).current?.id).toBe(approved.id);
+  });
+
+  it("approves a backfill from Slack without making it current", async () => {
+    await ctx.pipeline.check();
+    await ctx.pipeline.approve("9.0");
+    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { record } = await pipeline.ingestVersion("8.02");
+
+    await pipeline.approve(record.id, { onlyPending: true, current: "unless-older" });
+    expect((await pipeline.getState()).current?.version).toBe("9.0");
+    expect((await pipeline.getDataset("8.02"))!.source.version).toBe("8.02");
   });
 
   it("backfills an older version without moving current, and rolls back to it", async () => {
@@ -139,5 +162,6 @@ describe("KBOB update path", () => {
   it("refuses unknown versions", async () => {
     await expect(ctx.pipeline.approve("42.0")).rejects.toThrow(/Unknown KBOB version/);
     await expect(ctx.pipeline.ingestVersion("42.0")).rejects.toThrow(/Unknown KBOB version/);
+    expect(ctx.events.filter((e) => e.kind === "failed")).toEqual([]); // a typo is not a pipeline failure
   });
 });

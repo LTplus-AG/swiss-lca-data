@@ -69,7 +69,7 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
     const placeholder = byKbobId.get("03.023")!;
     expect(placeholder.unit).toBeNull();
     expect(placeholder.totals.GWP).toBeNull();
-    expect(warnings).toContain("row 106 (03.023): no declared unit.");
+    expect(warnings.some((w) => w.startsWith("03.023 ") && w.endsWith(": no declared unit."))).toBe(true);
   });
 
   it("keeps the legacy shape the live API serves", () => {
@@ -116,6 +116,15 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
     expect(warnings.some((w) => w.includes("already used by 02.002.01"))).toBe(true);
   });
 
+  it("warns about a material row whose UUID is malformed", () => {
+    const bad = mutateV9((rows) => {
+      rows.find((r) => r[0] === "02.002.01")![1] = "not-a-uuid";
+    });
+    const { materials, warnings } = parseKbobWorkbook(bad);
+    expect(materials).toHaveLength(351);
+    expect(warnings.some((w) => w.startsWith("02.002.01 ") && w.includes('"not-a-uuid" is not a UUID'))).toBe(true);
+  });
+
   it("reports text in a numeric cell instead of guessing", () => {
     const bad = mutateV9((rows) => {
       rows.find((r) => r[0] === "02.002.01")![25] = "n/a";
@@ -136,6 +145,7 @@ describe("number and density parsing", () => {
     ["73,400", 73400],
     ["1,234.56", 1234.56],
     ["2,40", 2.4],
+    ["0,125", 0.125],
     ["1.2.3", null],
     ["abc", null],
   ])("parseSwissNumber(%j) = %j", (input, expected) => {

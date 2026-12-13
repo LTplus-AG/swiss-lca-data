@@ -85,6 +85,7 @@ const LAYOUT: [number, number, RegExp | string][] = [
   [5, COL.biogenicCarbon, "kg C"],
 ];
 
+const MATERIAL_ID_RE = /^\d{2}\.\d{3}/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GROUP_ID_RE = /^\d{2}$/;
 
@@ -112,8 +113,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
   const seen = new Map<string, string>();
   let group: { id: string; name: Localized; densityUnits: string[] } | null = null;
 
-  for (let i = headerIndex + 1; i < rows.length; i++) {
-    const row = rows[i];
+  for (const row of rows.slice(headerIndex + 1)) {
     const id = text(row[COL.id]);
     const uuid = text(row[COL.uuid]);
 
@@ -125,16 +125,20 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
       };
       continue;
     }
+    const line = `${id ?? "no id"} ${text(row[COL.nameDE]) ?? ""}`.trim();
+    if (uuid && !UUID_RE.test(uuid) && id && MATERIAL_ID_RE.test(id)) {
+      warnings.push(`${line}: "${uuid}" is not a UUID, skipped this row.`);
+      continue;
+    }
     if (!uuid || !UUID_RE.test(uuid)) continue; // notes, subheaders, calculator hints
 
-    const line = `row ${i + 1} (${id ?? "no id"})`;
     if (!group) throw new KbobLayoutError(`${line} has a UUID before any group heading.`);
     const key = uuid.toLowerCase();
     if (seen.has(key)) {
       warnings.push(`${line}: UUID ${key} already used by ${seen.get(key)}. Kept the first, skipped this one.`);
       continue;
     }
-    seen.set(key, `${id} ${text(row[COL.nameDE])}`);
+    seen.set(key, line);
 
     const unit = text(row[COL.unit]);
     const n = (col: number) => number(row[col], `${line} column ${col + 1}`, warnings);
@@ -243,11 +247,12 @@ function number(value: unknown, where: string, warnings: string[]): number | nul
 /**
  * "1'510.5", "1 510,5", "1510,5" -> 1510.5. A comma followed by groups of
  * exactly three digits is a thousands separator, as in the old parser:
- * "73,400" -> 73400, "1,234.56" -> 1234.56. Anything else -> null.
+ * "73,400" -> 73400, "1,234.56" -> 1234.56, but "0,125" -> 0.125.
+ * Anything else -> null.
  */
 export function parseSwissNumber(s: string): number | null {
   const cleaned = s.replace(/[\s'’]/g, "");
-  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) return Number(cleaned.replace(/,/g, ""));
+  if (/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(cleaned)) return Number(cleaned.replace(/,/g, ""));
   if (!/^-?\d+([.,]\d+)?$/.test(cleaned)) return null;
   return Number(cleaned.replace(",", "."));
 }
