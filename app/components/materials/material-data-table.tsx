@@ -519,11 +519,6 @@ export function MaterialsTableComponent() {
     return sortedMaterials.slice(start, end);
   };
 
-  // Fetch materials on mount
-  useEffect(() => {
-    fetchMaterials(1);
-  }, []);
-
   // NEW: Dummy default max value for indicators (replace with dynamic values if available)
   const defaultIndicatorMax = 100;
 

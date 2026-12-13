@@ -858,18 +858,21 @@ export default function ApiAccessPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const generateCode = () => {
+  // Path and query for the selected endpoint, every value URL-encoded.
+  const buildPath = () => {
     const url = selectedEndpoint.endpoint.replace(
       /{(\w+)}/g,
       (_, p) => (params[p] ? encodeURIComponent(params[p]) : `{${p}}`)
     );
-
     const queryParams = selectedEndpoint.params
       .filter((p) => !url.includes(`{${p.name}}`) && params[p.name])
       .map((p) => `${p.name}=${encodeURIComponent(params[p.name])}`)
       .join("&");
+    return `${url}${queryParams ? `?${queryParams}` : ""}`;
+  };
 
-    const fullUrl = `\${baseUrl}${url}${queryParams ? `?${queryParams}` : ""}`;
+  const generateCode = () => {
+    const fullUrl = `\${baseUrl}${buildPath()}`;
 
     return `const baseUrl = "https://lcadata.ch"; 
 
@@ -884,25 +887,13 @@ fetch(\`${fullUrl}\`)
       setApiCallStatus({ status: "idle" });
       setResponse("Loading...");
 
-      // Build the URL with parameters
-      const url = selectedEndpoint.endpoint.replace(
-        /{(\w+)}/g,
-        (_, p) => (params[p] ? encodeURIComponent(params[p]) : `{${p}}`)
-      );
-
-      // Check for missing path parameters
-      if (url.includes("{") && url.includes("}")) {
-        const missingParam = url.match(/{(\w+)}/)?.[1];
+      const path = buildPath();
+      const missingParam = path.match(/{(\w+)}/)?.[1];
+      if (missingParam) {
         throw new Error(`Please fill in the required parameter: ${missingParam}`);
       }
 
-      const queryParams = selectedEndpoint.params
-        .filter((p) => !url.includes(`{${p.name}}`) && params[p.name])
-        .map((p) => `${p.name}=${encodeURIComponent(params[p.name])}`)
-        .join("&");
-
-      const fullUrl = `${window.location.origin}${url}${queryParams ? `?${queryParams}` : ""
-        }`;
+      const fullUrl = `${window.location.origin}${path}`;
 
       const response = await fetch(fullUrl, { method: selectedEndpoint.method });
 
