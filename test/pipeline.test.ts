@@ -3,7 +3,7 @@ import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, UnknownVersionError } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { fakeFetch, mutateV9, setup, V802_URL, V9, V9_REUPLOAD, V9_URL } from "./fixtures";
+import { fakeFetch, mutateV9, PAGE, setup, V802_URL, V9, V9_REUPLOAD, V9_URL } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** V9.0 data in a file that declares itself 8.02 (cell P1), to stand in for the 8.02 release. */
@@ -71,6 +71,13 @@ describe("KBOB update path", () => {
     await expect(pipeline.ingestVersion("8.02")).rejects.toThrow(/declares version 9\.0.*listed as 8\.02/);
     expect((await pipeline.getState()).versions).toEqual([]);
     expect(readdirSync(dir)).toEqual([]);
+    expect(events.map((e) => e.kind)).toEqual(["failed"]);
+  });
+
+  it("fails loudly on a release whose version has a suffix, instead of skipping or truncating it", async () => {
+    const page = PAGE.replaceAll("(Version 9.0)", "(Version 9.0a)");
+    const { pipeline, events } = setup({ [KBOB_PAGE_URL]: page, [V9_URL]: mutateV9((rows) => void (rows[0][15] = "Version 9.0a")) });
+    await expect(pipeline.check()).rejects.toThrow(/declares no version/);
     expect(events.map((e) => e.kind)).toEqual(["failed"]);
   });
 
