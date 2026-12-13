@@ -81,7 +81,7 @@ describe("KBOB update path", () => {
 
   it("treats a different file under a known label as a new pending record, and keeps serving the approved one", async () => {
     await ctx.pipeline.check();
-    const approved = await ctx.pipeline.approve("9.0");
+    const { record: approved } = await ctx.pipeline.approve("9.0");
     const changed = Uint8Array.from(V9);
     changed[changed.length - 10] ^= 0xff; // different bytes, same label
     const later = setup({ [V9_URL]: changed }, ctx.dir);
@@ -108,7 +108,7 @@ describe("KBOB update path", () => {
 
   it("rejects a re-published file by label without touching the current record", async () => {
     await ctx.pipeline.check();
-    const approved = await ctx.pipeline.approve("9.0");
+    const { record: approved } = await ctx.pipeline.approve("9.0");
     const changed = Uint8Array.from(V9);
     changed[changed.length - 10] ^= 0xff;
     const later = setup({ [V9_URL]: changed }, ctx.dir);
@@ -124,7 +124,8 @@ describe("KBOB update path", () => {
     const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
     const { record } = await pipeline.ingestVersion("8.02");
 
-    await pipeline.approve(record.id, { onlyPending: true, current: "unless-older" });
+    const result = await pipeline.approve(record.id, { onlyPending: true, current: "unless-older" });
+    expect(result.current).toBe(false);
     expect((await pipeline.getState()).current?.version).toBe("9.0");
     expect((await pipeline.getDataset("8.02"))!.source.version).toBe("8.02");
   });

@@ -211,7 +211,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       await store.putRecord(record);
       if (makeCurrent) await store.setCurrent(record.id);
       await notify({ kind: "approved", record, previous: state.current, current: makeCurrent });
-      return record;
+      return { record, current: makeCurrent };
     },
 
     async reject(ref: string, options: { onlyPending?: boolean } = {}) {

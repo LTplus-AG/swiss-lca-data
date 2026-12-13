@@ -33,14 +33,12 @@ export async function POST(request: Request) {
   const who = payload.user?.username ?? payload.user?.id ?? "someone";
   let reply: { replace_original: boolean; text: string };
   try {
-    const pipeline = kbob();
     if (approve) {
-      const record = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
-      const isCurrent = (await pipeline.getState()).current?.id === record.id;
-      const note = isCurrent ? "It is now current." : "Published as an older version; current is unchanged.";
+      const { record, current } = await kbob().approve(ref, { onlyPending: true, current: "unless-older" });
+      const note = current ? "It is now current." : "Published as an older version; current is unchanged.";
       reply = { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${note}` };
     } else {
-      const record = await pipeline.reject(ref, { onlyPending: true });
+      const record = await kbob().reject(ref, { onlyPending: true });
       reply = { replace_original: true, text: `KBOB ${record.version} rejected by ${who}.` };
     }
   } catch (error) {

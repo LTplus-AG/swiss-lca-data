@@ -19,9 +19,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Body must be { action: "approve" | "reject", version: string }' }, { status: 400 });
   }
   try {
-    const record =
-      action === "approve" ? await kbob().approve(version, { current: current !== false }) : await kbob().reject(version);
-    return NextResponse.json({ success: true, record });
+    const result =
+      action === "approve"
+        ? await kbob().approve(version, { current: current !== false })
+        : { record: await kbob().reject(version), current: false };
+    return NextResponse.json({ success: true, ...result });
   } catch (error) {
     return errorResponse(error);
   }
