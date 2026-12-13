@@ -860,12 +860,13 @@ export default function ApiAccessPage() {
 
   // Path and query for the selected endpoint, every value URL-encoded.
   const buildPath = () => {
-    const url = selectedEndpoint.endpoint.replace(
+    const { endpoint } = selectedEndpoint;
+    const url = endpoint.replace(
       /{(\w+)}/g,
       (_, p) => (params[p] ? encodeURIComponent(params[p]) : `{${p}}`)
     );
     const queryParams = selectedEndpoint.params
-      .filter((p) => !url.includes(`{${p.name}}`) && params[p.name])
+      .filter((p) => !endpoint.includes(`{${p.name}}`) && params[p.name])
       .map((p) => `${p.name}=${encodeURIComponent(params[p.name])}`)
       .join("&");
     return `${url}${queryParams ? `?${queryParams}` : ""}`;

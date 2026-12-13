@@ -246,11 +246,13 @@ export function MaterialsTableComponent() {
       } else {
         console.error("Materials request failed:", response.status, data);
         setFetchError(response.status === 429 ? "Too many requests. Try again in a few minutes." : "Could not load materials.");
+        setAllMaterials([]);
         setDisplayedMaterials([]);
       }
     } catch (error) {
       console.error("Error fetching materials:", error);
       setFetchError("Could not load materials.");
+      setAllMaterials([]);
       setDisplayedMaterials([]);
     } finally {
       setLoading(false);

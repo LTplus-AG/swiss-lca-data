@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   }
   try {
     const { materials, metadata } = await request.json();
-    const isObject = (v: unknown) => typeof v === "object" && v !== null;
+    const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
     if (
       !Array.isArray(materials) ||
       materials.length > MAX_ROWS ||
