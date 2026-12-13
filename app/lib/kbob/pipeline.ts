@@ -324,7 +324,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const state = await getState();
         const approvedLabels = new Set(state.versions.filter((v) => v.status === "approved").map((v) => v.version));
         const laterSibling = (v: VersionRecord) =>
-          state.versions.some((o) => o.version === v.version && o.id !== v.id && o.ingestedAt > v.ingestedAt);
+          state.versions.some((o) => o.version === v.version && o.ingestedAt > v.ingestedAt);
         const pending = newest(state.versions.filter((v) => !approvedLabels.has(v.version) && !laterSibling(v)), "pending");
         return pending ? offer(state, pending) : result;
       }),
