@@ -5,7 +5,6 @@ import { rateLimiter } from "./app/middleware/rateLimit";
 
 // Non-GET routes that skip the key check here and decide in the route.
 const NO_KEY_CHECK = [
-  "/api/slack/interactive", // Slack request signature
   "/api/export/excel", // stateless xlsx export for the site's own pages; stores nothing
 ];
 

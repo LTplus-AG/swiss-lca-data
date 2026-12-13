@@ -1,5 +1,4 @@
 import { createKbobPipeline, type KbobPipeline } from "./pipeline";
-import { slackNotifier } from "./slack";
 import { fileStore, vercelStore } from "./store";
 
 export * from "./dataset";
@@ -15,7 +14,6 @@ let instance: KbobPipeline | null = null;
 export function kbob(): KbobPipeline {
   instance ??= createKbobPipeline({
     store: process.env.KBOB_STORE_DIR ? fileStore(process.env.KBOB_STORE_DIR) : vercelStore(),
-    notify: slackNotifier(process.env.SLACK_WEBHOOK_URL),
   });
   return instance;
 }

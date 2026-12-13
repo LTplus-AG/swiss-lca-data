@@ -1,0 +1,37 @@
+# Runs the real app against the live KBOB site with a throwaway file store, and drives it with the
+# same script the daily workflow uses: check, approve, reject, refusals. Nothing touches production.
+name: KBOB end-to-end
+
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "middleware.ts"
+      - "scripts/kbob-*"
+      - ".github/workflows/kbob-*"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Build
+        run: npx next build
+        env:
+          # A syntactically valid placeholder: the build only decodes it. The test calls API routes only.
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
+      - name: End-to-end against live KBOB
+        run: scripts/kbob-e2e.sh

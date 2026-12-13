@@ -1,15 +1,15 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { fakeFetch, setup, sign } from "./fixtures";
+import { fakeFetch, setup, V9_REUPLOAD, V9_URL } from "./fixtures";
 
+let storeDir: string;
 // The routes build their pipeline from the environment on first use: a file store seeded with V9.0.
 beforeAll(async () => {
   const { pipeline: seed, dir } = setup();
+  storeDir = dir;
   vi.stubEnv("KBOB_STORE_DIR", dir);
   vi.stubEnv("ADMIN_API_KEYS", "adminkey");
   vi.stubEnv("API_KEYS", "readkey");
   vi.stubEnv("CRON_SECRET", "cronsecret");
-  vi.stubEnv("SLACK_SIGNING_SECRET", "slacksecret");
-  vi.stubEnv("SLACK_WEBHOOK_URL", "");
   vi.stubGlobal("fetch", fakeFetch());
   await seed.check();
   await seed.approve("9.0");
@@ -46,15 +46,6 @@ describe("admin routes refuse anyone without an admin key", () => {
     expect((await get(route, "", { authorization: "Bearer wrong" })).status).toBe(401);
     expect((await get(route, "", read)).status).toBe(401);
     expect(await get(route, "", { authorization: "Bearer cronsecret" })).toMatchObject({ status: 200, body: { status: "up-to-date" } });
-  });
-
-  it("Slack interactivity, which needs the request signature", async () => {
-    const route = await import("@/api/slack/interactive/route");
-    const body = "payload=%7B%22type%22%3A%22view_closed%22%7D";
-    const ts = String(Math.floor(Date.now() / 1000));
-    expect((await post(route, body)).status).toBe(401);
-    expect((await post(route, body, { "x-slack-request-timestamp": ts, "x-slack-signature": sign("wrong", ts, body) })).status).toBe(401);
-    expect((await post(route, body, { "x-slack-request-timestamp": ts, "x-slack-signature": sign("slacksecret", ts, body) })).status).toBe(200);
   });
 });
 
@@ -103,5 +94,28 @@ describe("errorResponse", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(errorResponse(new KbobUnreachableError("down")).status).toBe(502);
     expect(errorResponse(new ConflictError("busy")).status).toBe(409);
+  });
+});
+
+describe("approve-version as the GitHub approval job calls it", () => {
+  const admin = { authorization: "Bearer adminkey" };
+  const approve = async (body: object) => {
+    const route = await import("@/api/kbob/approve-version/route");
+    const res = await post(route, JSON.stringify(body), admin);
+    return { status: res.status, body: await res.json() };
+  };
+
+  it("approves only a pending record, and makes it current only if KBOB still serves it", async () => {
+    // KBOB (the stubbed fetch) serves the original V9.0; a re-upload under 9.0 is pending.
+    const { record } = await setup({ [V9_URL]: V9_REUPLOAD }, storeDir).pipeline.check();
+    const body = { action: "approve", version: record.id, current: "unless-older", onlyPending: true };
+
+    expect(await approve(body)).toMatchObject({ status: 200, body: { current: false, superseded: true } });
+    expect(await approve(body)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/already approved/) } });
+  });
+
+  it("refuses other values for current and onlyPending", async () => {
+    expect((await approve({ action: "approve", version: "9.0", current: "sometimes" })).status).toBe(400);
+    expect((await approve({ action: "approve", version: "9.0", onlyPending: "yes" })).status).toBe(400);
   });
 });

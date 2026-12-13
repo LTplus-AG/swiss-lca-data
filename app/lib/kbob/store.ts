@@ -29,7 +29,7 @@ export type VersionRecord = {
 /**
  * Where datasets, version records and the current pointer live. Datasets are
  * written once and never changed. Each record and the pointer are separate
- * keys, so concurrent writers (cron, Slack, admin) never overwrite each other.
+ * keys, so concurrent writers (cron, approval job, admin) never overwrite each other.
  */
 export interface KbobStore {
   /** All records and the current record id. One atomic read in KV; fileStore reads the files separately. */
