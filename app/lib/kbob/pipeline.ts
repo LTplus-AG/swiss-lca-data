@@ -74,9 +74,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   async function getState(): Promise<KbobState> {
     const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
+    if (!currentId) return { current: null, versions };
     const pointed = versions.find((v) => v.id === currentId);
     if (pointed?.status === "approved") return { current: pointed, versions };
-    if (!currentId) return { current: null, versions };
     // Only an approved record is ever served. If a racing reject landed after an approve's
     // setCurrent, or the pointer names a missing record, serve the newest approved one.
     console.error(`[kbob] current points at ${pointed?.status ?? "missing"} record ${currentId}; serving the newest approved one`);
@@ -105,11 +105,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
     if (known) {
-      if (known.status === "pending") {
-        // Remind on every check, so a lost Slack message does not leave a release waiting forever.
-        const replacesSameLabel = state.versions.some((v) => v.version === known.version && v.id !== known.id);
-        await notify({ kind: "pending", record: known, warnings: [], previous: state.current, replacesSameLabel });
-      }
       const status = known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status];
       return { status, record: known, warnings: [] };
     }
@@ -149,9 +144,15 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       datasetUrl,
     };
     await store.putRecord(record);
-    const replacesSameLabel = state.versions.some((v) => v.version === record.version);
-    await notify({ kind: "pending", record, warnings, previous: state.current, replacesSameLabel });
+    const replacesSameLabel = await notifyPending(state, record, warnings);
     return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings };
+  }
+
+  /** Ask for approval in Slack. Returns whether another record already has this label. */
+  async function notifyPending(state: KbobState, record: VersionRecord, warnings: string[]) {
+    const replacesSameLabel = state.versions.some((v) => v.version === record.version && v.id !== record.id);
+    await notify({ kind: "pending", record, warnings, previous: state.current, replacesSameLabel });
+    return replacesSameLabel;
   }
 
   async function reportFailure<T>(step: string, run: () => Promise<T>): Promise<T> {
@@ -202,7 +203,18 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     },
 
     /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
-    check: () => reportFailure("check", async () => ingest((await listPublications())[0])),
+    check: () =>
+      reportFailure("check", async () => {
+        const result = await ingest((await listPublications())[0]);
+        // Remind about everything else still pending, so a lost Slack message cannot leave a
+        // release waiting unseen. A record this check just stored was announced already.
+        const announced = result.status === "new-version" || result.status === "source-changed" ? result.record.id : null;
+        const state = await getState();
+        for (const record of state.versions.filter((v) => v.status === "pending" && v.id !== announced)) {
+          await notifyPending(state, record, []);
+        }
+        return result;
+      }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
     ingestVersion: (version: string) =>

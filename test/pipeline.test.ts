@@ -77,6 +77,16 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.getState()).versions).toHaveLength(1);
   });
 
+  it("reminds about a pending backfill on the daily check, not only the newest file", async () => {
+    await ctx.pipeline.check();
+    await ctx.pipeline.approve("9.0");
+    const { pipeline, events } = setup({ [V802_URL]: V9 }, ctx.dir);
+    const { record } = await pipeline.ingestVersion("8.02");
+
+    expect((await pipeline.check()).status).toBe("up-to-date");
+    expect(events.filter((e) => e.kind === "pending").map((e) => e.kind === "pending" && e.record.id)).toEqual([record.id, record.id]);
+  });
+
   it("does not propose a rejected release again", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.reject("9.0");
