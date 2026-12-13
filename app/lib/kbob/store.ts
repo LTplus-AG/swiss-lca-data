@@ -12,6 +12,7 @@ export type VersionRecord = {
   publishedAt: string | null;
   sourceUrl: string;
   sha256: string;
+  /** When the download started, i.e. when KBOB served this file. Orders records within a label. */
   ingestedAt: string;
   materialsCount: number;
   warnings: number;

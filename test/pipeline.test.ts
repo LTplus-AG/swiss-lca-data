@@ -238,6 +238,69 @@ describe("KBOB update path", () => {
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
+  it("serves KBOB's replacement for its label after a slow download of the original finishes last", async () => {
+    // The original's download starts at 08:59, before KBOB swaps the file, and finishes at 09:05.
+    let clock = "2026-12-13T08:59:00Z";
+    let reached!: () => void;
+    let release!: () => void;
+    const atDownload = new Promise<void>((r) => (reached = r));
+    const resume = new Promise<void>((r) => (release = r));
+    const serve = fakeFetch();
+    const slow = createKbobPipeline({
+      store: fileStore(ctx.dir),
+      fetch: (async (input, init) => {
+        if (String(input) === V9_URL) (reached(), await resume);
+        return serve(input, init);
+      }) as typeof fetch,
+      notify: async () => {},
+      now: () => new Date(clock),
+    });
+    const pending = slow.check();
+    await atDownload;
+    const now = setupServing(V9_REUPLOAD); // 09:00
+    const { record: replacement } = await now.check();
+    await now.approve(replacement.id);
+    clock = "2026-12-13T09:05:00Z";
+    release();
+    const { record: original } = await pending;
+    await now.approve(original.id, { onlyPending: true, current: "unless-older" });
+
+    // Current moves to another label; a request for 9.0 must still get KBOB's 9.0.
+    const other = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    await other.approve((await other.ingestVersion("8.02")).record.id);
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+  });
+
+  it("makes a superseded file current when nothing is current yet", async () => {
+    const { record: original } = await ctx.pipeline.check();
+    await setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+
+    expect((await now.approve(original.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    expect((await now.getState()).current?.id).toBe(original.id);
+  });
+
+  it("names KBOB in Slack when it cannot check which file KBOB serves, and leaves the record pending", async () => {
+    await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    const { record } = await setupServing(V9_REUPLOAD).check();
+    const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+
+    expect((await decideFromSlack(down, record.id, true, "ana")).text).toMatch(
+      /^Could not approve KBOB 9\.0-\w+: could not check which file KBOB serves under 9\.0 \(GET .* returned 503\)\. Try again\.$/,
+    );
+    expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
+  });
+
+  it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {
+    const { record } = await ctx.pipeline.check();
+    await fileStore(ctx.dir).tryLock(); // never released
+    let waited = 0;
+    const reply = await decideFromSlack(ctx.pipeline, record.id, true, "ana", async (ms) => void (waited += ms));
+    expect(reply.text).toMatch(/Try again/);
+    // 20 s of waiting + up to 20 s checking KBOB + 5 s notify + 5 s reply, with room for KV.
+    expect(waited).toBeLessThanOrEqual(20_000);
+  });
+
   it("tells Slack about a same-label file that a concurrent check stored first", async () => {
     // A downloads the original and stalls before writing; B stores the replacement meanwhile.
     const { pipeline: stalled, events, atWrite, release } = stalledAtWrite(ctx.dir);

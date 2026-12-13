@@ -76,10 +76,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       if (new URL(target).origin !== KBOB_ORIGIN) throw new Error(`Refusing ${target}: KBOB files must come from ${KBOB_ORIGIN}.`);
       const res = await http(target, { headers: { "User-Agent": USER_AGENT }, redirect: "manual", signal });
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
-      if (!location) {
-        if (!res.ok) throw new Error(`GET ${target} returned ${res.status}`);
-        return res;
-      }
+      if (!location && res.ok) return res;
+      await res.body?.cancel(); // frees the connection
+      if (!location) throw new Error(`GET ${target} returned ${res.status}`);
       if (hops === MAX_REDIRECTS) throw new Error(`GET ${url} took more than ${MAX_REDIRECTS} redirects.`);
       target = new URL(location, target).toString();
     }
@@ -98,8 +97,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function servedSha256(version: string): Promise<string | null> {
     // One deadline for page and file: this runs inside the decision lock.
     const signal = AbortSignal.timeout(20_000);
-    const publication = await publicationFor(version, signal);
-    return publication && (await download(publication.url, signal)).sha256;
+    try {
+      const publication = await publicationFor(version, signal);
+      return publication && (await download(publication.url, signal)).sha256;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ConflictError(`could not check which file KBOB serves under ${version} (${reason}). Try again.`);
+    }
   }
 
   async function listPublications(signal?: AbortSignal): Promise<Publication[]> {
@@ -138,6 +142,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   /** Download, then parse, validate and store as pending, unless this exact file is known. */
   async function ingest(publication: Publication): Promise<CheckResult & { warnings: string[] }> {
+    // Stamped before the download: the moment KBOB served these bytes. A slow download of a file
+    // KBOB has since replaced then still sorts before the replacement.
+    const ingestedAt = now().toISOString();
     const { bytes, sha256 } = await download(publication.url);
     const id = recordId(publication.version, sha256);
     const state = await getState();
@@ -152,7 +159,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (materials.length < MIN_MATERIALS) {
       throw new Error(`Version ${publication.version} has ${materials.length} materials, expected at least ${MIN_MATERIALS}.`);
     }
-    const ingestedAt = now().toISOString();
     const dataset: KbobDataset = {
       schemaVersion: SCHEMA_VERSION,
       source: {
@@ -306,9 +312,11 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const notOlder = !state.current || compareVersions(found.version, state.current.version) >= 0;
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download finishes last. Ask KBOB.
+        // With nothing current, any approved file beats serving none.
         const superseded =
           unlessOlder &&
           notOlder &&
+          state.current !== null &&
           state.versions.some((v) => v.version === found.version && v.id !== found.id) &&
           (await servedSha256(found.version)) !== found.sha256;
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;

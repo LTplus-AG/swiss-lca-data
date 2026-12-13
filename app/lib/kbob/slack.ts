@@ -110,10 +110,10 @@ export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http
 
 export type SlackReply = { replace_original: boolean; text: string };
 
-// A click that finds the decision lock held retries for about 30 s, leaving room for one decision
-// inside the Slack route's 60 s maxDuration.
+// A click that finds the decision lock held retries for about 20 s. That leaves room in the Slack
+// route's 60 s maxDuration for one decision (up to 20 s checking KBOB, 5 s notify) and the 5 s reply.
 const BUSY_RETRY_MS = 1_000;
-const BUSY_RETRIES = 30;
+const BUSY_RETRIES = 20;
 
 /** What an Approve or Reject click does, as the reply to post back. Only pending records are decided. */
 export async function decideFromSlack(
