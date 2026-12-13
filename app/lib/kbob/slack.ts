@@ -88,3 +88,13 @@ export function verifySlackRequest(opts: {
   const expected = `v0=${createHmac("sha256", signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
   return safeEqual(expected, signature);
 }
+
+/** Slack ignores the response body for block_actions; messages are updated through response_url. */
+export async function replyToSlack(responseUrl: unknown, reply: { replace_original: boolean; text: string }, http: typeof fetch = fetch) {
+  if (typeof responseUrl !== "string" || !responseUrl.startsWith("https://hooks.slack.com/")) return;
+  try {
+    await http(responseUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reply) });
+  } catch (error) {
+    console.error("[kbob] Slack response_url failed", error);
+  }
+}

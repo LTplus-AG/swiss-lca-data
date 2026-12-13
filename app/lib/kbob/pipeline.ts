@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
-import { findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
+import { compareVersions, findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
 import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
 import { parseKbobWorkbook } from "./workbook";
 
@@ -92,8 +92,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function ingest(publication: Publication): Promise<CheckResult & { warnings: string[] }> {
     const bytes = new Uint8Array(await (await get(publication.url)).arrayBuffer());
     const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const id = recordId(publication.version, sha256);
     const state = await getState();
-    const known = state.versions.find((v) => v.id === recordId(publication.version, sha256));
+    const known = state.versions.find((v) => v.id === id);
     if (known) {
       const status = known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status];
       return { status, record: known, warnings: [] };
@@ -122,7 +123,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     };
     const { datasetUrl } = await store.putDataset(dataset, legacy);
     const record: VersionRecord = {
-      id: recordId(publication.version, sha256),
+      id,
       version: publication.version,
       publishedAt: publication.publishedAt,
       sourceUrl: publication.url,
@@ -148,6 +149,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     }
   }
 
+  /** The record an approve/reject acts on, or throw. */
+  async function findForAction(ref: string, onlyPending = false) {
+    const state = await getState();
+    const found = pick(state, ref, onlyPending ? (v) => v.status === "pending" : undefined);
+    if (!found) throw onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
+    return { state, found };
+  }
+
   async function resolve(ref: string): Promise<VersionRecord | null> {
     const state = await getState();
     if (ref === "current") return state.current;
@@ -158,6 +167,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   return {
     listPublications,
     getState,
+
+    /** One approved record per KBOB label (the one `?version=<label>` serves), newest version first. */
+    async published(): Promise<{ current: VersionRecord | null; versions: VersionRecord[] }> {
+      const state = await getState();
+      const labels = [...new Set(state.versions.map((v) => v.version))].sort((a, b) => compareVersions(b, a));
+      const versions = labels
+        .map((label) => pick(state, label, (v) => v.status === "approved"))
+        .filter((v): v is VersionRecord => v !== null);
+      return { current: state.current, versions };
+    },
 
     /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
     check: () => reportFailure("check", async () => ingest((await listPublications())[0])),
@@ -177,9 +196,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     async approve(ref: string, options: { current?: boolean; onlyPending?: boolean } = {}) {
-      const state = await getState();
-      const found = pick(state, ref, options.onlyPending ? (v) => v.status === "pending" : undefined);
-      if (!found) throw options.onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
+      const { state, found } = await findForAction(ref, options.onlyPending);
       const record = { ...found, status: "approved" as const };
       const makeCurrent = options.current ?? true;
       await store.putRecord(record);
@@ -189,9 +206,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     },
 
     async reject(ref: string, options: { onlyPending?: boolean } = {}) {
-      const state = await getState();
-      const found = pick(state, ref, options.onlyPending ? (v) => v.status === "pending" : undefined);
-      if (!found) throw options.onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
+      const { state, found } = await findForAction(ref, options.onlyPending);
       if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
       const record = { ...found, status: "rejected" as const };
       await store.putRecord(record);

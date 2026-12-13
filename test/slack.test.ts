@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { describe, expect, it } from "vitest";
-import { APPROVE_ACTION, REJECT_ACTION, formatEvent, slackNotifier, verifySlackRequest } from "@/lib/kbob/slack";
+import { APPROVE_ACTION, REJECT_ACTION, formatEvent, replyToSlack, slackNotifier, verifySlackRequest } from "@/lib/kbob/slack";
 import type { VersionRecord } from "@/lib/kbob";
 
 const record: VersionRecord = {
@@ -56,5 +56,19 @@ describe("Slack messages", () => {
       throw new Error("network");
     }) as typeof fetch);
     await expect(notify({ kind: "failed", step: "check", error: "x" })).resolves.toBeUndefined();
+  });
+});
+
+describe("replyToSlack", () => {
+  it("posts to Slack's response_url and ignores other hosts", async () => {
+    const calls: string[] = [];
+    const http = (async (url: RequestInfo | URL) => {
+      calls.push(String(url));
+      return new Response("ok");
+    }) as typeof fetch;
+    await replyToSlack("https://hooks.slack.com/actions/T/1/x", { replace_original: true, text: "done" }, http);
+    await replyToSlack("https://evil.example/hook", { replace_original: true, text: "done" }, http);
+    await replyToSlack(undefined, { replace_original: true, text: "done" }, http);
+    expect(calls).toEqual(["https://hooks.slack.com/actions/T/1/x"]);
   });
 });

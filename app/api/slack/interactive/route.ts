@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
-import { APPROVE_ACTION, REJECT_ACTION, verifySlackRequest } from "@/lib/kbob/slack";
+import { APPROVE_ACTION, REJECT_ACTION, replyToSlack, verifySlackRequest } from "@/lib/kbob/slack";
 
 /**
  * Slack interactivity endpoint for the Approve/Reject buttons. Requests must
@@ -37,13 +37,6 @@ export async function POST(request: Request) {
   } catch (error) {
     reply = { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${(error as Error).message}` };
   }
-  // Slack ignores the response body for block_actions; the message is updated through response_url.
-  if (typeof payload.response_url === "string" && payload.response_url.startsWith("https://hooks.slack.com/")) {
-    await fetch(payload.response_url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(reply),
-    }).catch((error) => console.error("[kbob] Slack response_url failed", error));
-  }
+  await replyToSlack(payload.response_url, reply);
   return new NextResponse(null, { status: 200 });
 }
