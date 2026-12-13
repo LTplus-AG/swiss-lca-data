@@ -42,6 +42,12 @@ describe("KBOB update path", () => {
   });
   /** A pipeline on ctx's store while KBOB serves `file` as 9.0. */
   const setupServing = (file: Uint8Array) => setup({ [V9_URL]: file }, ctx.dir).pipeline;
+  /** Make 8.02 current on ctx's store (KBOB serving the 9.0 replacement), so 9.0 reads go by label. */
+  const moveCurrentTo802 = async () => {
+    const pipeline = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    await pipeline.approve((await pipeline.ingestVersion("8.02")).record.id);
+    return pipeline;
+  };
 
   it("stores a new release as pending, serves nothing until approved, then serves it", async () => {
     const result = await ctx.pipeline.check();
@@ -252,8 +258,7 @@ describe("KBOB update path", () => {
     const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
     expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ superseded: true });
 
-    const other = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
-    await other.approve((await other.ingestVersion("8.02")).record.id);
+    const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
     expect((await other.published()).versions.find((v) => v.version === "9.0")?.id).toBe(replacement.id);
     expect((await other.getDataset(original.id))!.source.sha256).toBe(original.sha256); // by id it stays reachable
@@ -266,8 +271,7 @@ describe("KBOB update path", () => {
     await now.approve(original.id, { onlyPending: true, current: "unless-older" }); // nothing current yet
     expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
 
-    const other = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
-    await other.approve((await other.ingestVersion("8.02")).record.id);
+    const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
@@ -279,7 +283,10 @@ describe("KBOB update path", () => {
     const slow = createKbobPipeline({
       store: fileStore(ctx.dir),
       fetch: (async (input, init) => {
-        if (String(input) === V9_URL) (reached(), await resume);
+        if (String(input) === V9_URL) {
+          reached();
+          await resume;
+        }
         return serve(input, init);
       }) as typeof fetch,
       notify: async () => {},
@@ -296,8 +303,7 @@ describe("KBOB update path", () => {
     await now.approve(original.id, { onlyPending: true, current: "unless-older" });
 
     // Current moves to another label; a request for 9.0 must still get KBOB's 9.0.
-    const other = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
-    await other.approve((await other.ingestVersion("8.02")).record.id);
+    const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 

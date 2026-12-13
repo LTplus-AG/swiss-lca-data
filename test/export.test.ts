@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { POST } from "@/api/export/excel/route";
 
+/** A string body is sent as is; anything else as JSON. */
 const post = (body: unknown, type = "application/json") =>
-  POST(new Request("http://x/api/export/excel", { method: "POST", headers: { "content-type": type }, body: JSON.stringify(body) }) as never);
+  POST(
+    new Request("http://x/api/export/excel", {
+      method: "POST",
+      headers: { "content-type": type },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }) as never,
+  );
 
 describe("excel export", () => {
   it("refuses non-JSON bodies", async () => {
@@ -11,10 +18,7 @@ describe("excel export", () => {
     expect((await post({}, "application/json-patch+json")).status).toBe(415);
   });
   it("answers malformed JSON with 400, not 500", async () => {
-    const res = await POST(
-      new Request("http://x/api/export/excel", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }) as never,
-    );
-    expect(res.status).toBe(400);
+    expect((await post("{")).status).toBe(400);
   });
   it("accepts JSON with parameters", async () => {
     const body = { materials: [], metadata: { exportInfo: {} } };

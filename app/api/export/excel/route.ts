@@ -2,7 +2,6 @@ import * as XLSX from "xlsx";
 
 /** The site exports at most the KBOB list (about 350 rows); anything far beyond that is not ours. */
 const MAX_ROWS = 5000;
-const INVALID_JSON = Symbol("invalid JSON");
 
 /**
  * Public (no key, see middleware). Forms cannot send application/json, so requiring it
@@ -13,8 +12,9 @@ export async function POST(request: Request) {
   if (mediaType !== "application/json") {
     return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
-  const body = await request.json().catch(() => INVALID_JSON);
-  if (body === INVALID_JSON) return Response.json({ error: "Body is not valid JSON" }, { status: 400 });
+  // JSON has no undefined, so it only marks a body that did not parse.
+  const body = await request.json().catch(() => undefined);
+  if (body === undefined) return Response.json({ error: "Body is not valid JSON" }, { status: 400 });
   try {
     const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
     const { materials, metadata } = isObject(body) ? body : {};
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
         }.xlsx"`,
       },
     });
-  } catch (error) {
+  } catch {
     return Response.json(
       { error: "Failed to generate Excel file" },
       { status: 500 }

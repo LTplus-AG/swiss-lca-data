@@ -26,8 +26,14 @@ export function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
   return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
 }
 
+let v9Workbook: XLSX.WorkBook | null = null;
+
 /** V9.0 with another title in P1, the cell where every release declares its version. */
-export const withTitle = (title: string) => mutateV9((rows) => void (rows[0][15] = title));
+export function withTitle(title: string): Uint8Array {
+  v9Workbook ??= XLSX.read(V9, { type: "buffer" }); // only P1 changes, and it is set on every call
+  v9Workbook.Sheets[v9Workbook.SheetNames.find((n) => n.startsWith("Baumaterialien"))!].P1 = { t: "s", v: title };
+  return new Uint8Array(XLSX.write(v9Workbook, { type: "array", bookType: "xlsx" }));
+}
 
 type Served = Uint8Array | string | (() => Response | Promise<Response>);
 

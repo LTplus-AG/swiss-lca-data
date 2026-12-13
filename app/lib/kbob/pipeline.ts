@@ -143,10 +143,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (byId) return accept(byId) ? byId : null;
     const label = normalizeVersion(ref);
     const candidates = state.versions.filter((v) => v.version === label && accept(v));
+    const newest = (vs: VersionRecord[]) => vs.sort((a, b) => b.ingestedAt.localeCompare(a.ingestedAt))[0];
     // A file KBOB no longer serves under its label only answers for the label when nothing else does.
     return (
       candidates.find((v) => v.id === state.current?.id) ??
-      candidates.sort((a, b) => Number(!!a.superseded) - Number(!!b.superseded) || b.ingestedAt.localeCompare(a.ingestedAt))[0] ??
+      newest(candidates.filter((v) => !v.superseded)) ??
+      newest(candidates) ??
       null
     );
   }
