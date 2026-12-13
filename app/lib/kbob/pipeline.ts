@@ -167,7 +167,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const id = recordId(publication.version, sha256);
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
-    if (known) return known.status === "pending" ? offer(state, known) : knownResult(state, known);
+    if (known) return offer(state, known);
 
     const { version, materials, legacy, warnings } = parseKbobWorkbook(bytes);
     // The link text names the label; the file must agree, or the wrong release goes out under it.
@@ -209,7 +209,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (!(await store.addRecord(record))) {
       // A concurrent check stored this file first and may already have a decision. Keep it.
       const latest = await getState();
-      return knownResult(latest, latest.versions.find((v) => v.id === id)!);
+      return offer(latest, latest.versions.find((v) => v.id === id)!);
     }
     // Read again: a concurrent check may have stored another file under this label meanwhile.
     const latest = await getState();
@@ -219,14 +219,16 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings, ...(changes && { changes }) };
   }
 
-  /** A pending record offered again: reload its warnings and changes, so every approve run shows them. */
+  /** A known record. A pending one reloads its warnings and changes, so every approve run shows them. */
   async function offer(state: KbobState, record: VersionRecord): Promise<CheckResult> {
+    if (record.status !== "pending") return knownResult(state, record);
     const dataset = await store.getDataset(record).catch((error) => {
       console.error(`[kbob] could not reload ${record.id}`, error);
       return null;
     });
-    const changes = dataset && state.current ? await changesAgainst(state.current, dataset.materials) : null;
-    return { ...knownResult(state, record), warnings: dataset?.warnings ?? [], ...(changes && { changes }) };
+    if (!dataset) return { ...knownResult(state, record), warnings: [`Could not reload ${record.id}; its warnings and changes are missing here.`] };
+    const changes = state.current ? await changesAgainst(state.current, dataset.materials) : null;
+    return { ...knownResult(state, record), warnings: dataset.warnings, ...(changes && { changes }) };
   }
 
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */

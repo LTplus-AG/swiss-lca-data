@@ -147,6 +147,7 @@ describe("KBOB update path", () => {
     expect(later.events.at(-1)).toMatchObject({ kind: "pending", replacesSameLabel: true });
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(approved.sha256);
     // Offered again the next day, with what the reviewer needs to decide.
+    expect(result.warnings).not.toHaveLength(0);
     expect(await later.pipeline.check()).toMatchObject({ status: "awaiting-approval", changes: { against: approved.id }, warnings: result.warnings });
 
     await later.pipeline.approve("9.0"); // a label acts on the pending record, not the current one
@@ -549,6 +550,15 @@ describe("KBOB update path", () => {
     expect(offered.warnings).toHaveLength(backfill.warnings);
     await pipeline.reject(backfill.id);
     expect((await pipeline.check()).status).toBe("up-to-date");
+  });
+
+  it("says so when a pending record offered again cannot be reloaded", async () => {
+    const { record } = await ctx.pipeline.check();
+    writeFileSync(path.join(ctx.dir, record.datasetUrl.replace(/^file:\/\//, "")), "not json");
+
+    const offered = await ctx.pipeline.check();
+    expect(offered.status).toBe("awaiting-approval");
+    expect(offered.warnings).toEqual([`Could not reload ${record.id}; its warnings and changes are missing here.`]);
   });
 
   it("does not offer a pending file after a later file under its label was rejected", async () => {
