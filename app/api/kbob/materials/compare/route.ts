@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
-import { unknownVersion } from "@/api/kbob/lib/respond";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 // Helper to validate and map metric names
 const VALID_METRICS = {
@@ -37,8 +37,6 @@ export async function GET(request: Request) {
     }
 
     const loaded = await loadMaterials(version);
-
-    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Normalize UUIDs for comparison
@@ -93,13 +91,6 @@ export async function GET(request: Request) {
       count: comparisonData.length,
     });
   } catch (error) {
-    console.error("Error comparing materials:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to compare materials",
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

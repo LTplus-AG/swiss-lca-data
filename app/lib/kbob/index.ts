@@ -4,7 +4,7 @@ import { fileStore, vercelStore } from "./store";
 
 export * from "./dataset";
 export { ConflictError, createKbobPipeline, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
-export { fileStore, type KbobStore, type VersionRecord } from "./store";
+export { fileStore, type VersionRecord } from "./store";
 
 let instance: KbobPipeline | null = null;
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
-import { unknownVersion } from "@/api/kbob/lib/respond";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 function normalizeUUID(uuid: string): string {
   // Remove any non-alphanumeric characters and convert to uppercase
@@ -15,7 +15,6 @@ export async function GET(
     const { searchParams } = new URL(request.url);
     const version = searchParams.get("version");
     const loaded = await loadMaterials(version);
-    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Normalize the input UUID and the UUIDs in materials for comparison
@@ -48,14 +47,6 @@ export async function GET(
       material,
     });
   } catch (error) {
-    console.error("Failed to fetch material:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch material",
-        details: error instanceof Error ? error.message : "Unknown error",
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

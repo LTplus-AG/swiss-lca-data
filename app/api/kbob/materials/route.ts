@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
-import { unknownVersion } from "@/api/kbob/lib/respond";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 // Add helper function to attach CORS headers to a response
 function addCorsHeaders(
@@ -32,11 +32,6 @@ const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 100;
 
 export async function GET(request: Request) {
-  // Handle preflight OPTIONS request
-  if (request.method === "OPTIONS") {
-    return addCorsHeaders(NextResponse.json({}, { status: 200 }), request);
-  }
-
   try {
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get("page") || "1", 10);
@@ -54,8 +49,6 @@ export async function GET(request: Request) {
         );
 
     const loaded = await loadMaterials(version);
-
-    if (!loaded) return addCorsHeaders(unknownVersion(version), request);
     const materials = loaded.materials;
 
     // Filter materials if search term is provided
@@ -92,22 +85,6 @@ export async function GET(request: Request) {
       request
     );
   } catch (error) {
-    console.error("Error fetching materials:", error);
-    return addCorsHeaders(
-      NextResponse.json(
-        {
-          success: false,
-          error: "Failed to fetch materials",
-          materials: [],
-          count: 0,
-          totalMaterials: 0,
-          totalPages: 0,
-          currentPage: 1,
-          pageSize: DEFAULT_PAGE_SIZE,
-        },
-        { status: 500 }
-      ),
-      request
-    );
+    return addCorsHeaders(errorResponse(error), request);
   }
 }

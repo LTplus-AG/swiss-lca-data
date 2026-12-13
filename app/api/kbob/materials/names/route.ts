@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
-import { unknownVersion } from "@/api/kbob/lib/respond";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {
@@ -9,8 +9,6 @@ export async function GET(request: Request) {
     const version = searchParams.get("version");
 
     const loaded = await loadMaterials(version);
-
-    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Map to names based on selected language
@@ -28,15 +26,6 @@ export async function GET(request: Request) {
       count: names.length,
     });
   } catch (error) {
-    console.error("Error fetching material names:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch material names",
-        names: [],
-        count: 0,
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

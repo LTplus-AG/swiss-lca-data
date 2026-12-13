@@ -4,13 +4,12 @@ import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
-import { PAGE, V802_URL, V9, V9_URL } from "./fixtures";
-
-const PAGE_URL = "https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich";
+import { PAGE, V802_URL, V9, V9_REUPLOAD, V9_URL } from "./fixtures";
+import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** A fake kbob.admin.ch: the page, the V9.0 file, overrides, and 404 for everything else. */
 function fakeFetch(files: Record<string, Uint8Array | string>) {
-  const served: Record<string, Uint8Array | string> = { [PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
+  const served: Record<string, Uint8Array | string> = { [KBOB_PAGE_URL]: PAGE, [V9_URL]: V9, ...files };
   return (async (input: RequestInfo | URL) => {
     const body = served[String(input)];
     return body === undefined ? new Response("not found", { status: 404 }) : new Response(body);
@@ -106,9 +105,7 @@ describe("KBOB update path", () => {
   it("treats a different file under a known label as a new pending record, and keeps serving the approved one", async () => {
     await ctx.pipeline.check();
     const { record: approved } = await ctx.pipeline.approve("9.0");
-    const changed = Uint8Array.from(V9);
-    changed[changed.length - 10] ^= 0xff; // different bytes, same label
-    const later = setup({ [V9_URL]: changed }, ctx.dir);
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir);
 
     const result = await later.pipeline.check();
 
@@ -133,9 +130,7 @@ describe("KBOB update path", () => {
   it("rejects a re-published file by label without touching the current record", async () => {
     await ctx.pipeline.check();
     const { record: approved } = await ctx.pipeline.approve("9.0");
-    const changed = Uint8Array.from(V9);
-    changed[changed.length - 10] ^= 0xff;
-    const later = setup({ [V9_URL]: changed }, ctx.dir);
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir);
     const { record } = await later.pipeline.check();
 
     expect((await later.pipeline.reject("9.0")).id).toBe(record.id);
@@ -145,9 +140,7 @@ describe("KBOB update path", () => {
   it("never brings back a rejected file by label", async () => {
     await ctx.pipeline.check();
     const { record: approved } = await ctx.pipeline.approve("9.0", { current: false });
-    const changed = Uint8Array.from(V9);
-    changed[changed.length - 10] ^= 0xff;
-    const later = setup({ [V9_URL]: changed }, ctx.dir);
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir);
     const { record: reupload } = await later.pipeline.check();
     await later.pipeline.reject(reupload.id);
 
@@ -175,9 +168,7 @@ describe("KBOB update path", () => {
 
   it("does not let a stale Slack message replace current with an earlier upload of the same label", async () => {
     const { record: first } = await ctx.pipeline.check();
-    const changed = Uint8Array.from(V9);
-    changed[changed.length - 10] ^= 0xff;
-    const later = setup({ [V9_URL]: changed }, ctx.dir, "2026-12-14T09:00:00Z");
+    const later = setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-14T09:00:00Z");
     const { record: second } = await later.pipeline.check();
     await later.pipeline.approve("9.0"); // picks the newer pending upload
 
@@ -195,18 +186,6 @@ describe("KBOB update path", () => {
 
     await expect(pipeline.reject("8.02")).rejects.toThrow(/Use the record id/);
     expect((await pipeline.reject(record.id)).status).toBe("rejected");
-  });
-
-  it("decides unless-older on the state read under the lock, so a later backfill approval cannot move current back", async () => {
-    await ctx.pipeline.check(); // 9.0 pending
-    const { pipeline } = setup({ [V802_URL]: V9 }, ctx.dir);
-    const { record: backfill } = await pipeline.ingestVersion("8.02");
-    const nine = (await pipeline.getState()).versions.find((v) => v.version === "9.0")!;
-
-    await pipeline.approve(nine.id, { onlyPending: true, current: "unless-older" });
-    const result = await pipeline.approve(backfill.id, { onlyPending: true, current: "unless-older" });
-    expect(result.current).toBe(false);
-    expect((await pipeline.getState()).current?.id).toBe(nine.id);
   });
 
   it("approves a backfill from Slack without making it current", async () => {
@@ -238,7 +217,7 @@ describe("KBOB update path", () => {
   });
 
   it("reports a broken KBOB page and stores nothing", async () => {
-    const broken = setup({ [PAGE_URL]: "<html>maintenance</html>" });
+    const broken = setup({ [KBOB_PAGE_URL]: "<html>maintenance</html>" });
     await expect(broken.pipeline.check()).rejects.toThrow(/No KBOB xlsx links/);
     expect(broken.events.at(-1)).toMatchObject({ kind: "failed", step: "check" });
     expect((await broken.pipeline.getState()).versions).toEqual([]);

@@ -3,9 +3,7 @@ import type { NextRequest } from "next/server";
 import { hasAdminKey, hasApiKey } from "./app/lib/auth";
 import { rateLimiter } from "./app/middleware/rateLimit";
 
-// These authenticate in the route: the Vercel cron (CRON_SECRET) and Slack
-// (request signature). A blanket API-key check here used to answer 403 to
-// both, which is why the daily KBOB check never ran.
+// These authenticate in the route: the Vercel cron (CRON_SECRET) and Slack (request signature).
 const SELF_AUTHENTICATED = ["/api/cron/", "/api/slack/interactive"];
 
 export function middleware(request: NextRequest) {

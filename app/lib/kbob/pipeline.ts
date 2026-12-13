@@ -35,9 +35,8 @@ export type KbobState = { current: VersionRecord | null; versions: VersionRecord
 export type KbobPipelineDeps = {
   store: KbobStore;
   fetch?: typeof fetch;
-  notify?: (event: KbobEvent) => Promise<void>;
+  notify: (event: KbobEvent) => Promise<void>;
   now?: () => Date;
-  pageUrl?: string;
 };
 
 const STATUS_WHEN_KNOWN: Record<VersionStatus, CheckResult["status"]> = {
@@ -62,11 +61,9 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
  * first, so a re-published file under a known label can be approved by label.
  */
 export function createKbobPipeline(deps: KbobPipelineDeps) {
-  const { store } = deps;
+  const { store, notify } = deps;
   const http = deps.fetch ?? fetch;
-  const notify = deps.notify ?? (async () => {});
   const now = deps.now ?? (() => new Date());
-  const pageUrl = deps.pageUrl ?? KBOB_PAGE_URL;
 
   async function get(url: string) {
     // A stalled download must fail (and reach Slack) before the 60 s function limit.
@@ -76,8 +73,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   async function listPublications(): Promise<Publication[]> {
-    const publications = findPublications(await (await get(pageUrl)).text(), pageUrl);
-    if (publications.length === 0) throw new Error(`No KBOB xlsx links found on ${pageUrl}. Has the page changed?`);
+    const publications = findPublications(await (await get(KBOB_PAGE_URL)).text(), KBOB_PAGE_URL);
+    if (publications.length === 0) throw new Error(`No KBOB xlsx links found on ${KBOB_PAGE_URL}. Has the page changed?`);
     return publications;
   }
 
@@ -93,7 +90,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   /** Record for a label or id. A label prefers the current record, then the newest ingest. */
-  function pick(state: KbobState, ref: string, accept: (r: VersionRecord) => boolean = () => true) {
+  function pick(state: KbobState, ref: string, accept: (r: VersionRecord) => boolean) {
     const byId = state.versions.find((v) => v.id === ref);
     if (byId) return accept(byId) ? byId : null;
     const label = normalizeVersion(ref);

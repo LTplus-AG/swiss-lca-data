@@ -87,22 +87,24 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 
 ## KBOB Data Ingestion
 
-All of it lives in `app/lib/kbob/` behind one interface (`kbob()` in `app/lib/kbob/index.ts`); the API routes only call it.
+All of it lives in `app/lib/kbob/` behind `kbob()` (`app/lib/kbob/index.ts`); the API routes only call it.
 
-1. **Check** (daily Vercel cron, `GET /api/cron/kbob`): reads the KBOB download page, takes the highest version, downloads the xlsx and hashes it.
-2. **Parse and validate**: the header block must match the known KBOB layout column by column, or the import fails. Fewer than 200 materials also fails. Smaller problems (no unit, duplicate UUID) become warnings stored with the dataset.
-3. **Store** as *pending*: the dataset is written once to Blob under `kbob/v1/<version>-<sha256>/`. Nothing is served yet.
-4. **Approve or reject** in Slack (buttons) or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
+1. **Check** (daily Vercel cron, `GET /api/cron/kbob`): reads the KBOB download page, downloads the newest xlsx and hashes it.
+2. **Parse and validate**: the header block must match the known KBOB layout, and there must be at least 200 materials, or the import fails. Smaller problems become warnings stored with the dataset.
+3. **Store** as *pending* under `kbob/v1/<version>-<sha256 prefix>/` in Blob. Nothing is served yet.
+4. **Approve or reject** in Slack or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
-Each stored file is a record `<version>-<sha256 prefix>`. If KBOB replaces a file without changing its version label, the check stores the new file as a separate pending record and says so in Slack; the approved one keeps being served until the new one is approved. Slack buttons only act on pending records, and approving an older label from Slack publishes it without making it current, so a click cannot roll back the current version. Approve and reject by label act on the pending record for that label first; unpublishing an approved record needs its record id. Every daily check posts a reminder to Slack for each record still pending. Until a version is approved, the read routes answer with an error rather than an empty list. Blob URLs (including pending ones linked from Slack) are public but unlisted; the API only serves approved records.
+A file KBOB replaces under the same label becomes a separate pending record. Slack buttons only act on pending records and never move current backwards. Reads fail until a version is approved, so clients never cache an empty list.
 
-Admin routes (`ADMIN_API_KEYS` key as `Authorization: Bearer <key>`):
+Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 
 | Route | Body | Effect |
 |---|---|---|
-| `POST /api/kbob/check-new-version` | | Run the daily check now |
+| `GET /api/cron/kbob` | | Run the daily check now |
 | `POST /api/kbob/ingest` | `{ "version": "8.02" }` | Store a listed KBOB release as pending |
 | `POST /api/kbob/approve-version` | `{ "action": "approve" \| "reject", "version": "9.0", "current": true }` | Publish (and by default make current) or reject |
+
+Slack setup: create an app at [api.slack.com/apps](https://api.slack.com/apps), enable Incoming Webhooks (`SLACK_WEBHOOK_URL`) and Interactivity with the request URL `https://www.lcadata.ch/api/slack/interactive`, and set its signing secret as `SLACK_SIGNING_SECRET`.
 
 The same commands run locally against a directory store:
 
@@ -112,20 +114,17 @@ KBOB_STORE_DIR=.kbob-store npm run kbob -- approve 9.0
 npm test
 ```
 
-### First deploy of this store
+### Seeding a new store
 
-The store uses new keys (`kbob:v1:*` in KV, `kbob/v1/` in Blob) and does not read the old ones, so the read routes answer 500 until a version is approved. The old deployment never reads the new keys, so seed them **before** deploying:
+A new store (such as the first deploy of `kbob:v1:*`) serves nothing until something is approved. Seed it before deploying:
 
 ```bash
 vercel env pull .env.local --environment=production   # the CLI loads .env.local
 npm run kbob -- ingest 9.0 && npm run kbob -- approve 9.0
-# Stops at the first failed release; rerun from there.
-for v in 8.02 8.0 7.0 6.2 6.0 5.0; do
+for v in 8.02 8.0 7.0 6.2 6.0 5.0; do   # stops at the first failure; rerun from there
   npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current || { echo "Failed at $v"; break; }
 done
 ```
-
-The loop keeps `?version=<label>` working for the older labels KBOB still lists. 4.0 is no longer on the KBOB page and is not restored.
 
 ## License
 
@@ -136,10 +135,3 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
 The easiest way to deploy this app is to use the [Vercel Platform](https://vercel.com/new) from the creators of Next.js.
 
 Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
-
-## Slack Integration
-
-1. Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps).
-2. Enable Incoming Webhooks; set the webhook URL as `SLACK_WEBHOOK_URL`.
-3. Enable Interactivity with the request URL `https://www.lcadata.ch/api/slack/interactive`.
-4. Set the app's signing secret as `SLACK_SIGNING_SECRET`. Unsigned requests are refused.

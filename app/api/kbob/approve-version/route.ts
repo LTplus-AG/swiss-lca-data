@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   try {
     const result =
       action === "approve"
-        ? await kbob().approve(version, { current: current !== false })
+        ? await kbob().approve(version, { current })
         : { record: await kbob().reject(version), current: false };
     return NextResponse.json({ success: true, ...result });
   } catch (error) {

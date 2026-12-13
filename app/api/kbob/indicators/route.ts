@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
 
 interface Indicator {
   id: string;
@@ -8,7 +7,6 @@ interface Indicator {
   description: string;
 }
 
-// Metadata for known indicators - will be used if found in data
 const INDICATOR_METADATA: Record<string, Omit<Indicator, "id">> = {
   ubp21Total: {
     label: "UBP Total",
@@ -144,64 +142,8 @@ const INDICATOR_METADATA: Record<string, Omit<Indicator, "id">> = {
   },
 };
 
+/** The indicators /api/kbob/materials serves; static, so it answers even before any version is approved. */
 export async function GET() {
-  try {
-    const materials = (await loadMaterials())?.materials;
-
-    if (!materials || !materials.length) {
-      return NextResponse.json({
-        success: true,
-        indicators: [],
-        count: 0,
-      });
-    }
-
-    // Get first material to analyze structure
-    const sampleMaterial = materials[0];
-
-    // Only real indicators: density fields are numeric too but are not impacts.
-    const numericFields = Object.keys(INDICATOR_METADATA).filter((key) => key in sampleMaterial);
-
-    // Get the material's unit for appending to indicator units
-    const materialUnit = sampleMaterial.unit || "unit";
-
-    // Create indicators from the fields
-    const indicators = numericFields.map((id) => {
-      // Use predefined metadata if available, otherwise create generic metadata
-      const metadata = INDICATOR_METADATA[id] || {
-        label: id
-          .replace(/([A-Z])/g, " $1") // Add spaces before capital letters
-          .replace(/^./, (str) => str.toUpperCase()) // Capitalize first letter
-          .trim(),
-        unit: `per ${materialUnit}`,
-        description: `${id} value measured per ${materialUnit} of material`,
-      };
-
-      // Replace 'unit' placeholder with actual unit if present
-      const unit = metadata.unit.replace("unit", materialUnit);
-
-      return {
-        id,
-        ...metadata,
-        unit,
-      };
-    });
-
-    return NextResponse.json({
-      success: true,
-      indicators,
-      count: indicators.length,
-    });
-  } catch (error) {
-    console.error("Error fetching indicators:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch indicators",
-        indicators: [],
-        count: 0,
-      },
-      { status: 500 }
-    );
-  }
+  const indicators = Object.entries(INDICATOR_METADATA).map(([id, metadata]) => ({ id, ...metadata }));
+  return NextResponse.json({ success: true, indicators, count: indicators.length });
 }

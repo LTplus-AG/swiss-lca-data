@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
-import { unknownVersion } from "@/api/kbob/lib/respond";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {
@@ -22,8 +22,6 @@ export async function GET(request: Request) {
     }
 
     const loaded = await loadMaterials(version);
-
-    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Search materials based on language preference
@@ -44,15 +42,6 @@ export async function GET(request: Request) {
       language,
     });
   } catch (error) {
-    console.error("Error searching materials:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to search materials",
-        materials: [],
-        count: 0,
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

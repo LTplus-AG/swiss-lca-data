@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
-import { unknownVersion } from "@/api/kbob/lib/respond";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {
@@ -8,8 +8,6 @@ export async function GET(request: Request) {
     const version = searchParams.get("version");
 
     const loaded = await loadMaterials(version);
-
-    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Extract unique units and count their usage
@@ -35,15 +33,6 @@ export async function GET(request: Request) {
       count: units.length,
     });
   } catch (error) {
-    console.error("Error fetching units:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch units",
-        units: [],
-        count: 0,
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

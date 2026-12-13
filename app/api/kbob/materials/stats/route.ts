@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadMaterials } from "@/api/kbob/lib/materials";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {
@@ -17,19 +18,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const materials: Record<string, unknown>[] | undefined = (
-      await loadMaterials()
-    )?.materials;
-
-    if (!materials || !materials.length) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "No materials found",
-        },
-        { status: 404 }
-      );
-    }
+    const materials: Record<string, unknown>[] = (await loadMaterials()).materials;
 
     // Filter out materials where the metric value is null
     const validMaterials = materials.filter(
@@ -74,14 +63,7 @@ export async function GET(request: Request) {
       unit,
     });
   } catch (error) {
-    console.error("Error calculating statistics:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to calculate statistics",
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }
 

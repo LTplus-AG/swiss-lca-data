@@ -12,18 +12,23 @@ export function slackNotifier(webhookUrl: string | undefined, http: typeof fetch
       console.warn(`[kbob] SLACK_WEBHOOK_URL not set, event not sent: ${event.kind}`);
       return;
     }
-    try {
-      const res = await http(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formatEvent(event)),
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!res.ok) console.error(`[kbob] Slack webhook returned ${res.status}`);
-    } catch (error) {
-      console.error("[kbob] Slack webhook failed", error);
-    }
+    await postJson(http, webhookUrl, formatEvent(event), "webhook");
   };
+}
+
+/** POST JSON to Slack with a 5 s timeout. Logs failures, never throws. */
+async function postJson(http: typeof fetch, url: string, body: unknown, what: string) {
+  try {
+    const res = await http(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) console.error(`[kbob] Slack ${what} returned ${res.status}`);
+  } catch (error) {
+    console.error(`[kbob] Slack ${what} failed`, error);
+  }
 }
 
 export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[] } {
@@ -97,16 +102,7 @@ export function verifySlackRequest(opts: {
 /** Slack ignores the response body for block_actions; messages are updated through response_url. */
 export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http: typeof fetch = fetch) {
   if (typeof responseUrl !== "string" || !responseUrl.startsWith("https://hooks.slack.com/")) return;
-  try {
-    await http(responseUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(reply),
-      signal: AbortSignal.timeout(5_000),
-    });
-  } catch (error) {
-    console.error("[kbob] Slack response_url failed", error);
-  }
+  await postJson(http, responseUrl, reply, "response_url");
 }
 
 export type SlackReply = { replace_original: boolean; text: string };
