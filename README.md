@@ -12,7 +12,7 @@ A web application providing access to environmental impact data for construction
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 24 (see `.nvmrc`; Vercel builds use `engines.node`)
 - npm or yarn
 - Vercel account (for KV storage)
 - Clerk account (for authentication)
