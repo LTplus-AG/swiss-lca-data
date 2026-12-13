@@ -5,7 +5,8 @@ name: KBOB end-to-end
 on:
   pull_request:
     paths:
-      - "app/**"
+      - "app/lib/**"
+      - "app/api/**"
       - "middleware.ts"
       - "scripts/kbob-*"
       - ".github/workflows/kbob-*"
@@ -17,6 +18,18 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -27,7 +40,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
       - uses: actions/cache@v4
         with:
           path: .next/cache

@@ -69,7 +69,8 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
  */
 export function createKbobPipeline(deps: KbobPipelineDeps) {
   const { store } = deps;
-  const notify = deps.notify ?? (async (event: KbobEvent) => console.info("[kbob]", JSON.stringify(event)));
+  // Logs the event without the parser warnings, which the check's answer carries.
+  const notify = deps.notify ?? (async (event: KbobEvent) => console.info("[kbob]", JSON.stringify(event, (key, value) => (key === "warnings" ? undefined : value))));
   const http = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
 

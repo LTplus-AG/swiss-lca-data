@@ -7,11 +7,8 @@ import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
 export const maxDuration = 60;
 /**
  * POST { action: "approve" | "reject", version, current?: boolean | "unless-older", onlyPending?: boolean }
- * Approving an older stored version is a rollback; `current: false` publishes it without making it
- * current. The GitHub approval job sends `current: "unless-older", onlyPending: true`: it acts only on
- * a pending record and never moves current to an older label (rules in pipeline.ts `approve`).
- * An approve answer's `superseded` says another file answers for the label; `replaced` says KBOB
- * serves another file under it (only with "unless-older", the only mode that asks KBOB).
+ * Options and answer (`superseded`, `replaced`) as in `kbob().approve`. The GitHub approval job sends
+ * `current: "unless-older", onlyPending: true`.
  */
 export async function POST(request: Request) {
   if (!hasAdminKey(request)) return unauthorized();

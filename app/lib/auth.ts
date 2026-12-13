@@ -23,7 +23,7 @@ export function adminKey(request: Request): string | null {
 }
 export const hasAdminKey = (request: Request) => adminKey(request) !== null;
 
-/** Vercel cron sends `Authorization: Bearer $CRON_SECRET` when CRON_SECRET is set. */
+/** The kbob-update workflow sends `Authorization: Bearer $CRON_SECRET`. */
 export function isCron(request: Request): boolean {
   const secret = process.env.CRON_SECRET;
   const token = bearer(request);

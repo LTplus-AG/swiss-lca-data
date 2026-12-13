@@ -47,7 +47,7 @@ case "${1:-}" in
     res=$(call GET /api/cron/kbob "${CRON_SECRET:?CRON_SECRET is not set}") || { echo "$res" >&2; exit 1; }
     status=$(jq -r .status <<<"$res")
     record=$(jq -r .record.id <<<"$res")
-    case $status in new-version | source-changed | awaiting-approval) needs_approval=true ;; *) needs_approval=false ;; esac
+    needs_approval=$(jq -r '.record.status == "pending"' <<<"$res")
     { echo "status=$status"; echo "record=$record"; echo "needs_approval=$needs_approval"; } >>"$output"
     jq -r --arg api "$api" '
       def next:

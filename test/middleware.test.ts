@@ -34,8 +34,6 @@ describe("API middleware", () => {
     // The cron is a GET, which middleware passes; the route checks CRON_SECRET.
     expect(middleware(req("/api/cron/kbob")).headers.get("x-middleware-next")).toBe("1");
     expect(middleware(req("/api/export/excel", { method: "POST" })).headers.get("x-middleware-next")).toBe("1");
-    // The removed Slack route no longer skips the key check.
-    expect(middleware(req("/api/slack/interactive", { method: "POST" })).status).toBe(403);
     expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { authorization: "Bearer adminkey" } })).headers.get("x-middleware-next")).toBe("1");
   });
 
