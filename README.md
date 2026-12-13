@@ -119,7 +119,7 @@ A new store (such as the first deploy of `kbob:v1:*`) serves nothing until somet
 
 ```bash
 vercel env pull .env.local --environment=production   # the CLI loads .env.local
-npm run kbob -- ingest 9.0 && npm run kbob -- approve 9.0
+npm run kbob -- ingest 9.0 && npm run kbob -- approve 9.0 &&
 for v in 8.02 8.0 7.0 6.2 6.0 5.0; do   # stops at the first failure; rerun from there
   npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current || { echo "Failed at $v"; break; }
 done
