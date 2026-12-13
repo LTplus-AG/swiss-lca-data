@@ -23,16 +23,17 @@ const CORS = {
 export function middleware(request: NextRequest) {
   if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: CORS });
 
-  const key = validKey(request);
-  const isRead = request.method === "GET" || request.method === "HEAD";
-  // Reads count against the client IP even with a key: reads need none, and the old
-  // bundled key must not give anyone a shared bucket to exhaust. Writes count per key.
-  const limited = rateLimiter(isRead || !key ? clientIp(request) : key);
-  if (isRead) {
-    // On 429 too, so browser clients can read the status and Retry-After.
+  if (request.method === "GET" || request.method === "HEAD") {
+    // Reads count against the client IP even with a key: reads need none, and the old
+    // bundled key must not give anyone a shared bucket to exhaust.
+    const limited = rateLimiter(clientIp(request));
+    // CORS on a 429 too, so browser clients can read the status and Retry-After.
     for (const [name, value] of Object.entries(CORS)) limited.headers.set(name, value);
     return limited;
   }
+
+  const key = validKey(request);
+  const limited = rateLimiter(key ?? clientIp(request));
   if (limited.status === 429) return limited;
 
   const { pathname } = request.nextUrl;

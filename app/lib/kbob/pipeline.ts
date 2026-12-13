@@ -274,9 +274,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     /** The v1 dataset for an approved version, or the current one. Null when there is none. */
     async getDataset(ref: string = "current"): Promise<KbobDataset | null> {
       const record = await resolve(ref);
-      const dataset = record && (await store.getDataset(record));
+      if (!record) return null;
+      const dataset = await store.getDataset(record);
       // Datasets stored before `id` joined the schema lack it; the record knows it.
-      return dataset ? { ...dataset, id: record.id } : null;
+      return dataset && { ...dataset, id: record.id };
     },
 
     /** Materials in the pre-v1 shape, for /api/kbob/materials and the data explorer. */
