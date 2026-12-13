@@ -32,7 +32,7 @@ export async function GET() {
             version: pending.version,
             publishDate: pending.publishedAt,
             url: pending.sourceUrl,
-            filename: decodeURIComponent(pending.sourceUrl.split("/").pop() ?? ""),
+            filename: pending.sourceUrl.split("/").pop(),
             timestamp: pending.ingestedAt,
             materialsCount: pending.materialsCount,
           }

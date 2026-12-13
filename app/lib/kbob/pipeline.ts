@@ -214,19 +214,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
     check: () =>
       reportFailure("check", async () => {
-        let announced: string | null = null;
-        try {
-          const result = await ingest((await listPublications())[0]);
-          if (result.status === "new-version" || result.status === "source-changed") announced = result.record.id;
-          return result;
-        } finally {
-          // Remind about everything else still pending, even when the newest file failed, so a
-          // lost Slack message cannot leave a release waiting unseen.
-          const state = await getState();
-          for (const record of state.versions.filter((v) => v.status === "pending" && v.id !== announced)) {
-            await notifyPending(state, record, [], true);
-          }
+        // Remind about everything already pending first, so a lost Slack message cannot leave a
+        // release waiting unseen, even when today's file fails. (notify never throws.)
+        const state = await getState();
+        for (const record of state.versions.filter((v) => v.status === "pending")) {
+          await notifyPending(state, record, [], true);
         }
+        return ingest((await listPublications())[0]);
       }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
