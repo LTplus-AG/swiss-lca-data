@@ -52,6 +52,8 @@ const USER_AGENT = "lcadata.ch KBOB sync (+https://www.lcadata.ch)";
 /** The page and every file and redirect must stay on KBOB's own site, over HTTPS. */
 const KBOB_ORIGIN = new URL(KBOB_PAGE_URL).origin;
 const MAX_REDIRECTS = 5;
+/** Statuses worth retrying later. */
+const TRANSIENT_STATUS = /^(5\d\d|408|429)$/;
 
 export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 
@@ -70,8 +72,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   const now = deps.now ?? (() => new Date());
 
   /**
-   * The body of a KBOB URL. A network failure, timeout or error status is a KbobUnreachableError;
-   * a URL off KBOB's site or a redirect loop is a plain Error. The 20 s default makes a stalled
+   * The body of a KBOB URL. A network failure, timeout, 5xx, 408 or 429 is a KbobUnreachableError;
+   * any other status, a URL off KBOB's site or a redirect loop is a plain Error. The 20 s default makes a stalled
    * download fail (and reach Slack) before the 60 s function limit.
    */
   async function get(url: string, signal = AbortSignal.timeout(20_000)): Promise<Uint8Array> {
@@ -82,7 +84,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (!location && res.ok) return new Uint8Array(await reach(target, () => res.arrayBuffer()));
       await res.body?.cancel().catch(() => {}); // frees the connection
-      if (!location) throw new KbobUnreachableError(`GET ${target} returned ${res.status}`);
+      if (!location) {
+        const message = `GET ${target} returned ${res.status}`;
+        throw TRANSIENT_STATUS.test(String(res.status)) ? new KbobUnreachableError(message) : new Error(message);
+      }
       if (hops === MAX_REDIRECTS) throw new Error(`GET ${url} took more than ${MAX_REDIRECTS} redirects.`);
       target = new URL(location, target).toString();
     }
@@ -376,6 +381,9 @@ async function reach<T>(url: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
+    // fetch reports network failures as TypeError, timeouts as TimeoutError or AbortError.
+    const network = error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name));
+    if (!network) throw error;
     throw new KbobUnreachableError(`GET ${url} failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }

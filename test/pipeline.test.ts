@@ -302,12 +302,27 @@ describe("KBOB update path", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect((await decideFromSlack(redesigned, record.id, true, "ana")).text).toMatch(/internal error/);
-    expect(logged).toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledWith("[kbob] Slack decision failed", expect.any(Error));
   });
 
-  it("reports KBOB being down as KbobUnreachableError from the daily check", async () => {
+  it("reports KBOB being down as KbobUnreachableError from the daily check, and tells Slack", async () => {
     const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) });
     await expect(down.pipeline.check()).rejects.toBeInstanceOf(KbobUnreachableError);
+    expect(down.events.at(-1)).toMatchObject({ kind: "failed", step: "check", error: expect.stringContaining("503") });
+  });
+
+  it("treats a permanent answer from KBOB (404) or a fault of ours as an error, not as 'unreachable'", async () => {
+    const gone = setup({ [V9_URL]: () => new Response("gone", { status: 404 }) });
+    await expect(gone.pipeline.check()).rejects.toThrow(/returned 404/);
+    await expect(gone.pipeline.check()).rejects.not.toBeInstanceOf(KbobUnreachableError);
+    const broken = createKbobPipeline({
+      store: fileStore(ctx.dir),
+      fetch: (async () => {
+        throw new RangeError("our bug");
+      }) as typeof fetch,
+      notify: async () => {},
+    });
+    await expect(broken.check()).rejects.toBeInstanceOf(RangeError);
   });
 
   it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {
