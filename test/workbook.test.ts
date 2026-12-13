@@ -133,6 +133,9 @@ describe("number and density parsing", () => {
     ["0,25", 0.25],
     ["-3.2", -3.2],
     ["12", 12],
+    ["73,400", 73400],
+    ["1,234.56", 1234.56],
+    ["2,40", 2.4],
     ["1.2.3", null],
     ["abc", null],
   ])("parseSwissNumber(%j) = %j", (input, expected) => {

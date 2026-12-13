@@ -4,8 +4,13 @@ export type LoadedMaterials = { version: string; materials: LegacyMaterial[] };
 
 /**
  * Materials in the shape /api/kbob/* has always served.
- * `version` is a KBOB version label ("9.0") or empty/"current".
+ * `version` is a KBOB version label ("9.0") or empty/"current". An unknown
+ * explicit version returns null. No approved current version throws, so
+ * routes answer with an error instead of an empty list clients might cache.
  */
-export function loadMaterials(version?: string | null): Promise<LoadedMaterials | null> {
-  return kbob().getLegacyMaterials(version && version !== "current" ? version : "current");
+export async function loadMaterials(version?: string | null): Promise<LoadedMaterials | null> {
+  const wanted = version && version !== "current" ? version : "current";
+  const loaded = await kbob().getLegacyMaterials(wanted);
+  if (!loaded && wanted === "current") throw new Error("No approved KBOB version is current yet.");
+  return loaded;
 }

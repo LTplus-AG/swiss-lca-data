@@ -15,12 +15,20 @@ function bearer(request: Request) {
   return header.startsWith("Bearer ") ? header.slice(7).trim() : null;
 }
 
-/** A key from API_KEYS as `Authorization: Bearer <key>` or `x-api-key`. */
-export function hasApiKey(request: Request): boolean {
-  const keys = (process.env.API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+function matchesAny(request: Request, envList: string | undefined): boolean {
+  const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
   const given = [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
   return given.some((g) => keys.some((k) => safeEqual(g, k)));
 }
+
+/** A read key from API_KEYS, as `Authorization: Bearer <key>` or `x-api-key`. */
+export const hasApiKey = (request: Request) => matchesAny(request, process.env.API_KEYS);
+
+/**
+ * A key from ADMIN_API_KEYS. Separate from API_KEYS: the first API key has
+ * been shipped in the browser bundle, so read keys must never authorize writes.
+ */
+export const hasAdminKey = (request: Request) => matchesAny(request, process.env.ADMIN_API_KEYS);
 
 /** Vercel cron sends `Authorization: Bearer $CRON_SECRET` when CRON_SECRET is set. */
 export function isCron(request: Request): boolean {

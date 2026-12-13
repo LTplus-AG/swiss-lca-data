@@ -240,9 +240,14 @@ function number(value: unknown, where: string, warnings: string[]): number | nul
   return parsed;
 }
 
-/** "1'510.5", "1 510,5", "1510,5" -> 1510.5. Anything else -> null. */
+/**
+ * "1'510.5", "1 510,5", "1510,5" -> 1510.5. A comma followed by groups of
+ * exactly three digits is a thousands separator, as in the old parser:
+ * "73,400" -> 73400, "1,234.56" -> 1234.56. Anything else -> null.
+ */
 export function parseSwissNumber(s: string): number | null {
   const cleaned = s.replace(/[\s'’]/g, "");
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) return Number(cleaned.replace(/,/g, ""));
   if (!/^-?\d+([.,]\d+)?$/.test(cleaned)) return null;
   return Number(cleaned.replace(",", "."));
 }

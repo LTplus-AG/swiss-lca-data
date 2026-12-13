@@ -2,7 +2,6 @@
  * KBOB dataset contract, schema version 1.
  *
  * One dataset per KBOB publication. Once stored, a dataset never changes.
- * Documented for consumers in docs/kbob-dataset-v1.md.
  */
 
 export const SCHEMA_VERSION = 1;

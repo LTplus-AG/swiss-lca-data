@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
-import { hasApiKey } from "@/lib/auth";
+import { hasAdminKey } from "@/lib/auth";
 import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
 
 /**
@@ -9,7 +9,7 @@ import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
  * `current: false` publishes it without making it current.
  */
 export async function POST(request: Request) {
-  if (!hasApiKey(request)) return unauthorized();
+  if (!hasAdminKey(request)) return unauthorized();
   const { action, version, current } = (await request.json().catch(() => ({}))) as {
     action?: string;
     version?: string;
@@ -23,6 +23,6 @@ export async function POST(request: Request) {
       action === "approve" ? await kbob().approve(version, { current: current !== false }) : await kbob().reject(version);
     return NextResponse.json({ success: true, record });
   } catch (error) {
-    return errorResponse(error, 409);
+    return errorResponse(error);
   }
 }

@@ -32,8 +32,10 @@ BLOB_READ_WRITE_TOKEN=...
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=...
 CLERK_SECRET_KEY=...
 
-# API keys for /api/kbob/* (comma-separated). Admin routes accept the same keys.
+# Read keys for /api/kbob/* (comma-separated)
 API_KEYS=key1,key2
+# Admin keys for ingest/approve/check (comma-separated). Never reuse a read key.
+ADMIN_API_KEYS=admin1
 
 # KBOB update path
 CRON_SECRET=...            # Vercel sends it to /api/cron/kbob; without it the cron is refused
@@ -92,9 +94,9 @@ All of it lives in `app/lib/kbob/` behind one interface (`kbob()` in `app/lib/kb
 3. **Store** as *pending*: the dataset is written once to Blob under `kbob/v1/<version>-<sha256>/`. Nothing is served yet.
 4. **Approve or reject** in Slack (buttons) or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
-If KBOB replaces a file without changing its version label, the check reports it to Slack and changes nothing.
+Each stored file is a record `<version>-<sha256 prefix>`. If KBOB replaces a file without changing its version label, the check stores the new file as a separate pending record and says so in Slack; the approved one keeps being served until the new one is approved. Slack buttons only act on pending records, so an old message cannot roll back the current version. Until a version is approved, the read routes answer with an error rather than an empty list.
 
-Admin routes (API key as `Authorization: Bearer <key>`):
+Admin routes (`ADMIN_API_KEYS` key as `Authorization: Bearer <key>`):
 
 | Route | Body | Effect |
 |---|---|---|

@@ -1,25 +1,28 @@
 import { createHash } from "crypto";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
 import { findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
-import type { KbobStore, VersionRecord, VersionStatus } from "./store";
+import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
 import { parseKbobWorkbook } from "./workbook";
 
 export type KbobEvent =
-  | { kind: "pending"; record: VersionRecord; warnings: string[]; previous: string | null }
-  | { kind: "approved"; record: VersionRecord; previous: string | null; current: boolean }
+  | { kind: "pending"; record: VersionRecord; warnings: string[]; previous: VersionRecord | null; replacesSameLabel: boolean }
+  | { kind: "approved"; record: VersionRecord; previous: VersionRecord | null; current: boolean }
   | { kind: "rejected"; record: VersionRecord }
   | { kind: "failed"; step: string; error: string };
 
 export type CheckResult = {
   status:
     | "new-version"
+    /** KBOB published a different file under a label we already have. Stored as pending. */
+    | "source-changed"
     | "up-to-date"
     | "awaiting-approval"
     | "rejected-before"
-    | "approved-not-current"
-    | "source-changed";
+    | "approved-not-current";
   record: VersionRecord;
 };
+
+export type KbobState = { current: VersionRecord | null; versions: VersionRecord[] };
 
 export type KbobPipelineDeps = {
   store: KbobStore;
@@ -44,6 +47,9 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
 /**
  * KBOB ingestion and reads. Every route goes through this:
  * check (cron) -> pending -> approve or reject (Slack or admin) -> current.
+ *
+ * A version is referred to by its KBOB label ("9.0") or by record id
+ * ("9.0-9ae2dfecbbc1"). A label picks the current record, else the newest one.
  */
 export function createKbobPipeline(deps: KbobPipelineDeps) {
   const { store } = deps;
@@ -64,13 +70,35 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     return publications;
   }
 
-  async function download(publication: Publication) {
-    const bytes = new Uint8Array(await (await get(publication.url)).arrayBuffer());
-    return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  async function getState(): Promise<KbobState> {
+    const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
+    return { current: versions.find((v) => v.id === currentId) ?? null, versions };
   }
 
-  /** Parse, validate and store one file as a pending version. Never touches `current`. */
-  async function storePending(publication: Publication, bytes: Uint8Array, sha256: string) {
+  /** Record for a label or id. A label prefers the current record, then the newest ingest. */
+  function pick(state: KbobState, ref: string, accept: (r: VersionRecord) => boolean = () => true) {
+    const byId = state.versions.find((v) => v.id === ref);
+    if (byId) return accept(byId) ? byId : null;
+    const label = normalizeVersion(ref);
+    const candidates = state.versions.filter((v) => v.version === label && accept(v));
+    return (
+      candidates.find((v) => v.id === state.current?.id) ??
+      candidates.sort((a, b) => b.ingestedAt.localeCompare(a.ingestedAt))[0] ??
+      null
+    );
+  }
+
+  /** Download, then parse, validate and store as pending, unless this exact file is known. */
+  async function ingest(publication: Publication): Promise<CheckResult & { warnings: string[] }> {
+    const bytes = new Uint8Array(await (await get(publication.url)).arrayBuffer());
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const state = await getState();
+    const known = state.versions.find((v) => v.id === recordId(publication.version, sha256));
+    if (known) {
+      const status = known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status];
+      return { status, record: known, warnings: [] };
+    }
+
     const { materials, legacy, warnings } = parseKbobWorkbook(bytes);
     if (materials.length < MIN_MATERIALS) {
       throw new Error(`Version ${publication.version} has ${materials.length} materials, expected at least ${MIN_MATERIALS}.`);
@@ -94,6 +122,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     };
     const { datasetUrl } = await store.putDataset(dataset, legacy);
     const record: VersionRecord = {
+      id: recordId(publication.version, sha256),
       version: publication.version,
       publishedAt: publication.publishedAt,
       sourceUrl: publication.url,
@@ -104,16 +133,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       status: "pending",
       datasetUrl,
     };
-    // Read the state again: download and parse took a while.
-    const state = await store.getState();
-    if (state.current === record.version) {
-      throw new Error(`Version ${record.version} is current and cannot be replaced. Approve another version first.`);
-    }
-    await store.setState({
-      ...state,
-      versions: [...state.versions.filter((v) => v.version !== record.version), record],
-    });
-    return { record, warnings };
+    await store.putRecord(record);
+    const replacesSameLabel = state.versions.some((v) => v.version === record.version);
+    await notify({ kind: "pending", record, warnings, previous: state.current, replacesSameLabel });
+    return { status: replacesSameLabel ? "source-changed" : "new-version", record, warnings };
   }
 
   async function reportFailure<T>(step: string, run: () => Promise<T>): Promise<T> {
@@ -125,102 +148,66 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     }
   }
 
-  async function setStatus(version: string, status: "approved" | "rejected", makeCurrent: boolean) {
-    const state = await store.getState();
-    const found = state.versions.find((v) => v.version === normalizeVersion(version));
-    if (!found) throw new UnknownVersionError(version);
-    if (status === "rejected" && state.current === found.version) {
-      throw new Error(`Version ${found.version} is current. Approve another version first.`);
-    }
-    const record = { ...found, status };
-    await store.setState({
-      current: makeCurrent ? record.version : state.current,
-      versions: state.versions.map((v) => (v.version === record.version ? record : v)),
-    });
-    return { record, previous: state.current };
-  }
-
-  async function resolve(version: string): Promise<VersionRecord | null> {
-    const state = await store.getState();
-    const wanted = version === "current" ? state.current : normalizeVersion(version);
+  async function resolve(ref: string): Promise<VersionRecord | null> {
+    const state = await getState();
+    if (ref === "current") return state.current;
     // Pending and rejected datasets are never served.
-    return state.versions.find((v) => v.version === wanted && v.status === "approved") ?? null;
+    return pick(state, ref, (v) => v.status === "approved");
   }
 
   return {
     listPublications,
-    getState: () => store.getState(),
+    getState,
 
-    /** Daily cron: store a new KBOB release as pending and ask for approval. */
-    check: () =>
-      reportFailure("check", async (): Promise<CheckResult> => {
-        const [latest] = await listPublications();
-        const { bytes, sha256 } = await download(latest);
-        const state = await store.getState();
-        const known = state.versions.find((v) => v.version === latest.version);
+    /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
+    check: () => reportFailure("check", async () => ingest((await listPublications())[0])),
 
-        if (known && known.sha256 !== sha256) {
-          await notify({
-            kind: "failed",
-            step: "check",
-            error:
-              `KBOB replaced the file for version ${known.version} without a new version label ` +
-              `(sha256 ${known.sha256.slice(0, 12)} -> ${sha256.slice(0, 12)}). Nothing changed here. ` +
-              `Review the new file, then re-ingest it by hand.`,
-          });
-          return { status: "source-changed", record: known };
-        }
-        if (known) {
-          const status = state.current === known.version ? "up-to-date" : STATUS_WHEN_KNOWN[known.status];
-          return { status, record: known };
-        }
-
-        const { record, warnings } = await storePending(latest, bytes, sha256);
-        await notify({ kind: "pending", record, warnings, previous: state.current });
-        return { status: "new-version", record };
-      }),
-
-    /**
-     * Store a listed KBOB version as pending, e.g. to backfill old releases or
-     * to take over a file KBOB replaced. Re-ingesting an unchanged file is a no-op.
-     */
+    /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
     ingestVersion: (version: string) =>
       reportFailure(`ingest ${version}`, async () => {
         const publication = (await listPublications()).find((p) => p.version === normalizeVersion(version));
         if (!publication) throw new UnknownVersionError(version);
-        const { bytes, sha256 } = await download(publication);
-        const known = (await store.getState()).versions.find((v) => v.version === publication.version);
-        if (known?.sha256 === sha256) return { record: known, warnings: [] as string[] };
-        return storePending(publication, bytes, sha256);
+        return ingest(publication);
       }),
 
     /**
      * Publish a stored version. By default it also becomes current, which is
-     * the rollback path too. `{ current: false }` publishes an old version
+     * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
+     * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
-    async approve(version: string, options: { current?: boolean } = {}) {
+    async approve(ref: string, options: { current?: boolean; onlyPending?: boolean } = {}) {
+      const state = await getState();
+      const found = pick(state, ref, options.onlyPending ? (v) => v.status === "pending" : undefined);
+      if (!found) throw options.onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
+      const record = { ...found, status: "approved" as const };
       const makeCurrent = options.current ?? true;
-      const { record, previous } = await setStatus(version, "approved", makeCurrent);
-      await notify({ kind: "approved", record, previous, current: makeCurrent });
+      await store.putRecord(record);
+      if (makeCurrent) await store.setCurrent(record.id);
+      await notify({ kind: "approved", record, previous: state.current, current: makeCurrent });
       return record;
     },
 
-    async reject(version: string) {
-      const { record } = await setStatus(version, "rejected", false);
+    async reject(ref: string, options: { onlyPending?: boolean } = {}) {
+      const state = await getState();
+      const found = pick(state, ref, options.onlyPending ? (v) => v.status === "pending" : undefined);
+      if (!found) throw options.onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
+      if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
+      const record = { ...found, status: "rejected" as const };
+      await store.putRecord(record);
       await notify({ kind: "rejected", record });
       return record;
     },
 
     /** The v1 dataset for an approved version, or the current one. Null when there is none. */
-    async getDataset(version: string = "current"): Promise<KbobDataset | null> {
-      const record = await resolve(version);
+    async getDataset(ref: string = "current"): Promise<KbobDataset | null> {
+      const record = await resolve(ref);
       return record ? store.getDataset(record) : null;
     },
 
     /** Materials in the pre-v1 shape, for /api/kbob/materials and the data explorer. */
-    async getLegacyMaterials(version: string = "current"): Promise<{ version: string; materials: LegacyMaterial[] } | null> {
-      const record = await resolve(version);
+    async getLegacyMaterials(ref: string = "current"): Promise<{ version: string; materials: LegacyMaterial[] } | null> {
+      const record = await resolve(ref);
       if (!record) return null;
       const materials = await store.getLegacy(record);
       return materials ? { version: record.version, materials } : null;
@@ -233,4 +220,9 @@ export class UnknownVersionError extends Error {
   constructor(version: string) {
     super(`Unknown KBOB version "${version}".`);
   }
+}
+
+/** The request conflicts with the current state (e.g. rejecting the current version). */
+export class ConflictError extends Error {
+  name = "ConflictError";
 }

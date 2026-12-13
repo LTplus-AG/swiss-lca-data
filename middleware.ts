@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { hasApiKey } from "./app/lib/auth";
+import { hasAdminKey, hasApiKey } from "./app/lib/auth";
 import { rateLimiter } from "./app/middleware/rateLimit";
 
 // These authenticate in the route: the Vercel cron (CRON_SECRET) and Slack
@@ -14,7 +14,7 @@ export function middleware(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
   if (SELF_AUTHENTICATED.some((prefix) => pathname.startsWith(prefix))) return NextResponse.next();
-  if (process.env.NODE_ENV === "development" || hasApiKey(request)) return NextResponse.next();
+  if (process.env.NODE_ENV === "development" || hasApiKey(request) || hasAdminKey(request)) return NextResponse.next();
   return NextResponse.json({ error: "Invalid API key" }, { status: 403 });
 }
 

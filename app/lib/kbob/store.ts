@@ -5,6 +5,8 @@ import type { KbobDataset, LegacyMaterial } from "./dataset";
 export type VersionStatus = "pending" | "approved" | "rejected";
 
 export type VersionRecord = {
+  /** `<version>-<first 12 hex of sha256>`. KBOB has re-uploaded files under the same label. */
+  id: string;
   version: string;
   publishedAt: string | null;
   sourceUrl: string;
@@ -17,29 +19,27 @@ export type VersionRecord = {
   datasetUrl: string;
 };
 
-export type StoreState = {
-  current: string | null;
-  versions: VersionRecord[];
-};
-
 /**
- * Where datasets and the version pointer live. Datasets are written once and
- * never changed; only the state (which version is current or pending) moves.
+ * Where datasets, version records and the current pointer live. Datasets are
+ * written once and never changed. Each record and the pointer are separate
+ * keys, so concurrent writers (cron, Slack, admin) never overwrite each other.
  */
 export interface KbobStore {
-  getState(): Promise<StoreState>;
-  setState(state: StoreState): Promise<void>;
+  listRecords(): Promise<VersionRecord[]>;
+  putRecord(record: VersionRecord): Promise<void>;
+  /** Id of the current record. */
+  getCurrent(): Promise<string | null>;
+  setCurrent(id: string): Promise<void>;
   putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
 }
 
-const EMPTY_STATE: StoreState = { current: null, versions: [] };
-
-/** Content-addressed: a re-published file under the same version label gets its own path. */
-function datasetKey(dataset: KbobDataset) {
-  return `kbob/v1/${dataset.source.version}-${dataset.source.sha256.slice(0, 12)}`;
+export function recordId(version: string, sha256: string) {
+  return `${version}-${sha256.slice(0, 12)}`;
 }
+
+const datasetKey = (dataset: KbobDataset) => `kbob/v1/${recordId(dataset.source.version, dataset.source.sha256)}`;
 
 /** The legacy-shape file is stored next to dataset.json. */
 const legacyUrl = (record: VersionRecord) => record.datasetUrl.replace(/dataset\.json$/, "legacy.json");
@@ -61,33 +61,33 @@ export function fileStore(dir: string): KbobStore {
   const fromUrl = (url: string) => file(url.replace(/^file:\/\//, ""));
 
   return {
-    async getState() {
-      return (await readJson<StoreState>(file("state.json"))) ?? EMPTY_STATE;
+    async listRecords() {
+      const names = await fs.readdir(file("records")).catch(() => [] as string[]);
+      const records = await Promise.all(names.map((n) => readJson<VersionRecord>(file("records", n))));
+      return records.filter((r): r is VersionRecord => r !== null);
     },
-    async setState(state) {
-      await writeJson(file("state.json"), state);
-    },
+    putRecord: (record) => writeJson(file("records", `${record.id}.json`), record),
+    getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
+    setCurrent: (id) => writeJson(file("current.json"), { id }),
     async putDataset(dataset, legacy) {
       const key = datasetKey(dataset);
       await writeJson(file(key, "dataset.json"), dataset);
       await writeJson(file(key, "legacy.json"), legacy);
       return { datasetUrl: `file://${key}/dataset.json` };
     },
-    async getDataset(record) {
-      return readJson<KbobDataset>(fromUrl(record.datasetUrl));
-    },
-    async getLegacy(record) {
-      return readJson<LegacyMaterial[]>(fromUrl(legacyUrl(record)));
-    },
+    getDataset: (record) => readJson<KbobDataset>(fromUrl(record.datasetUrl)),
+    getLegacy: (record) => readJson<LegacyMaterial[]>(fromUrl(legacyUrl(record))),
   };
 }
 
-const STATE_KEY = "kbob:v1:state";
+const RECORDS_KEY = "kbob:v1:records"; // hash: record id -> record
+const CURRENT_KEY = "kbob:v1:current";
 
-/** Vercel KV holds the state, Vercel Blob the datasets (public, CDN-served). */
+/** Vercel KV holds records and the pointer, Vercel Blob the datasets (public, CDN-served). */
 export function vercelStore(): KbobStore {
+  const kv = async () => (await import("@vercel/kv")).kv;
   // Datasets are immutable, so a warm function can keep them. Promises, so
-  // concurrent cold requests share one fetch.
+  // concurrent cold requests share one fetch; misses and failures are not kept.
   const cache = new Map<string, Promise<unknown>>();
   const fetchJson = <T>(url: string): Promise<T | null> => {
     if (!cache.has(url)) {
@@ -96,20 +96,27 @@ export function vercelStore(): KbobStore {
         if (!res.ok) throw new Error(`Blob fetch ${url} failed: ${res.status}`);
         return res.json();
       });
-      pending.catch(() => cache.delete(url)); // retry after a failure
+      pending.then(
+        (value) => value === null && cache.delete(url),
+        () => cache.delete(url),
+      );
       cache.set(url, pending);
     }
     return cache.get(url) as Promise<T | null>;
   };
 
   return {
-    async getState() {
-      const { kv } = await import("@vercel/kv");
-      return (await kv.get<StoreState>(STATE_KEY)) ?? EMPTY_STATE;
+    async listRecords() {
+      return Object.values((await (await kv()).hgetall<Record<string, VersionRecord>>(RECORDS_KEY)) ?? {});
     },
-    async setState(state) {
-      const { kv } = await import("@vercel/kv");
-      await kv.set(STATE_KEY, state);
+    async putRecord(record) {
+      await (await kv()).hset(RECORDS_KEY, { [record.id]: record });
+    },
+    async getCurrent() {
+      return (await kv()).get<string>(CURRENT_KEY);
+    },
+    async setCurrent(id) {
+      await (await kv()).set(CURRENT_KEY, id);
     },
     async putDataset(dataset, legacy) {
       const { put } = await import("@vercel/blob");
@@ -126,11 +133,7 @@ export function vercelStore(): KbobStore {
       ]);
       return { datasetUrl: stored.url };
     },
-    getDataset(record) {
-      return fetchJson<KbobDataset>(record.datasetUrl);
-    },
-    getLegacy(record) {
-      return fetchJson<LegacyMaterial[]>(legacyUrl(record));
-    },
+    getDataset: (record) => fetchJson<KbobDataset>(record.datasetUrl),
+    getLegacy: (record) => fetchJson<LegacyMaterial[]>(legacyUrl(record)),
   };
 }

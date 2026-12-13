@@ -28,8 +28,12 @@ export function slackNotifier(webhookUrl: string | undefined, http: typeof fetch
 export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[] } {
   switch (event.kind) {
     case "pending": {
-      const { record, warnings, previous } = event;
-      const text = `New KBOB version ${record.version} is stored and waits for approval (current: ${previous ?? "none"}).`;
+      const { record, warnings, replacesSameLabel } = event;
+      const previous = event.previous?.version ?? "none";
+      const text = `New KBOB version ${record.version} is stored and waits for approval (current: ${previous}).`;
+      const replaced = replacesSameLabel
+        ? `\n:warning: KBOB published a different file under the existing label ${record.version} (sha256 ${record.sha256.slice(0, 12)}). Compare before approving.`
+        : "";
       const warningText = warnings.length
         ? `\n*${warnings.length} warnings:*\n${warnings.slice(0, 8).map((w) => `• ${w}`).join("\n")}${warnings.length > 8 ? "\n• …" : ""}`
         : "";
@@ -42,15 +46,15 @@ export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[
             text: {
               type: "mrkdwn",
               text:
-                `${record.materialsCount} materials, published ${record.publishedAt ?? "unknown"}, current is ${previous ?? "none"}.\n` +
+                `${record.materialsCount} materials, published ${record.publishedAt ?? "unknown"}, current is ${previous}.${replaced}\n` +
                 `<${record.sourceUrl}|KBOB file> · <${record.datasetUrl}|parsed dataset>${warningText}`,
             },
           },
           {
             type: "actions",
             elements: [
-              { type: "button", style: "primary", text: { type: "plain_text", text: "Approve" }, value: record.version, action_id: APPROVE_ACTION },
-              { type: "button", style: "danger", text: { type: "plain_text", text: "Reject" }, value: record.version, action_id: REJECT_ACTION },
+              { type: "button", style: "primary", text: { type: "plain_text", text: "Approve" }, value: record.id, action_id: APPROVE_ACTION },
+              { type: "button", style: "danger", text: { type: "plain_text", text: "Reject" }, value: record.id, action_id: REJECT_ACTION },
             ],
           },
         ],
@@ -59,8 +63,8 @@ export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[
     case "approved":
       return {
         text: event.current
-          ? `KBOB ${event.record.version} is now current (was ${event.previous ?? "none"}).`
-          : `KBOB ${event.record.version} is published as a historical version. Current stays ${event.previous ?? "none"}.`,
+          ? `KBOB ${event.record.version} is now current (was ${event.previous?.version ?? "none"}).`
+          : `KBOB ${event.record.version} is published as a historical version. Current stays ${event.previous?.version ?? "none"}.`,
       };
     case "rejected":
       return { text: `KBOB ${event.record.version} was rejected and will not be proposed again.` };

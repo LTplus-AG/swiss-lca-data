@@ -4,6 +4,7 @@ import { APPROVE_ACTION, REJECT_ACTION, formatEvent, slackNotifier, verifySlackR
 import type { VersionRecord } from "@/lib/kbob";
 
 const record: VersionRecord = {
+  id: "9.0-aaaaaaaaaaaa",
   version: "9.0",
   publishedAt: "2026-07-14",
   sourceUrl: "https://kbob.example/v9.xlsx",
@@ -41,11 +42,11 @@ describe("verifySlackRequest", () => {
 
 describe("Slack messages", () => {
   it("puts approve and reject buttons carrying the version on a pending event", () => {
-    const message = formatEvent({ kind: "pending", record, warnings: ["row 9: no unit."], previous: "7.0" });
+    const message = formatEvent({ kind: "pending", record, warnings: ["row 9: no unit."], previous: null, replacesSameLabel: false });
     const actions = (message.blocks as any[]).find((b) => b.type === "actions").elements;
     expect(actions.map((a: any) => [a.action_id, a.value])).toEqual([
-      [APPROVE_ACTION, "9.0"],
-      [REJECT_ACTION, "9.0"],
+      [APPROVE_ACTION, record.id],
+      [REJECT_ACTION, record.id],
     ]);
     expect(JSON.stringify(message)).toContain("row 9: no unit.");
   });

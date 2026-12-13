@@ -50,7 +50,7 @@ describe("KBOB update path", () => {
 
     await ctx.pipeline.approve("9.0");
 
-    expect((await ctx.pipeline.getState()).current).toBe("9.0");
+    expect((await ctx.pipeline.getState()).current?.version).toBe("9.0");
     expect(await pendingVersions(ctx.pipeline)).toEqual([]);
     const dataset = (await ctx.pipeline.getDataset())!;
     expect(dataset.schemaVersion).toBe(1);
@@ -79,9 +79,9 @@ describe("KBOB update path", () => {
     expect(await pendingVersions(ctx.pipeline)).toEqual([]);
   });
 
-  it("flags KBOB replacing a file under the same version and keeps serving the approved one", async () => {
+  it("treats a different file under a known label as a new pending record, and keeps serving the approved one", async () => {
     await ctx.pipeline.check();
-    await ctx.pipeline.approve("9.0");
+    const approved = await ctx.pipeline.approve("9.0");
     const changed = Uint8Array.from(V9);
     changed[changed.length - 10] ^= 0xff; // different bytes, same label
     const later = setup({ [V9_URL]: changed }, ctx.dir);
@@ -89,8 +89,21 @@ describe("KBOB update path", () => {
     const result = await later.pipeline.check();
 
     expect(result.status).toBe("source-changed");
-    expect(later.events.at(-1)).toMatchObject({ kind: "failed", step: "check" });
+    expect(result.record.id).not.toBe(approved.id);
+    expect(later.events.at(-1)).toMatchObject({ kind: "pending", replacesSameLabel: true });
+    expect((await later.pipeline.getDataset())!.source.sha256).toBe(approved.sha256);
+    expect((await later.pipeline.check()).status).toBe("awaiting-approval");
+
+    await later.pipeline.approve(result.record.id);
     expect((await later.pipeline.getDataset())!.source.sha256).toBe(result.record.sha256);
+    expect((await later.pipeline.getDataset("9.0"))!.source.sha256).toBe(result.record.sha256);
+  });
+
+  it("lets Slack buttons act only on pending records", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id, { onlyPending: true });
+    await expect(ctx.pipeline.approve(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
+    await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
   });
 
   it("backfills an older version without moving current, and rolls back to it", async () => {
@@ -101,11 +114,11 @@ describe("KBOB update path", () => {
 
     await pipeline.ingestVersion("8.02");
     await pipeline.approve("8.02", { current: false });
-    expect((await pipeline.getState()).current).toBe("9.0");
+    expect((await pipeline.getState()).current?.version).toBe("9.0");
     expect((await pipeline.getDataset("8.02"))!.source.version).toBe("8.02");
 
     await pipeline.approve("8.02");
-    expect((await pipeline.getState()).current).toBe("8.02");
+    expect((await pipeline.getState()).current?.version).toBe("8.02");
     await expect(pipeline.reject("8.02")).rejects.toThrow(/is current/);
   });
 

@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
 import { APPROVE_ACTION, REJECT_ACTION, verifySlackRequest } from "@/lib/kbob/slack";
 
-/** Slack interactivity endpoint for the Approve/Reject buttons. Requests must carry Slack's signature. */
+/**
+ * Slack interactivity endpoint for the Approve/Reject buttons. Requests must
+ * carry Slack's signature. Buttons only act on a version that is still
+ * pending, so an old message cannot roll back the current version.
+ */
 export async function POST(request: Request) {
   const signingSecret = process.env.SLACK_SIGNING_SECRET;
   if (!signingSecret) {
@@ -21,16 +25,25 @@ export async function POST(request: Request) {
   const payload = JSON.parse(new URLSearchParams(body).get("payload") ?? "{}");
   const action = payload.actions?.[0];
   if (payload.type !== "block_actions" || ![APPROVE_ACTION, REJECT_ACTION].includes(action?.action_id)) {
-    return NextResponse.json({ text: "Action not handled." });
+    return new NextResponse(null, { status: 200 });
   }
-  const version: string = action.value;
+  const ref: string = action.value;
+  const approve = action.action_id === APPROVE_ACTION;
   const who = payload.user?.username ?? payload.user?.id ?? "someone";
+  let reply: { replace_original: boolean; text: string };
   try {
-    if (action.action_id === APPROVE_ACTION) await kbob().approve(version);
-    else await kbob().reject(version);
-    const verb = action.action_id === APPROVE_ACTION ? "approved" : "rejected";
-    return NextResponse.json({ replace_original: true, text: `KBOB ${version} ${verb} by ${who}.` });
+    const record = approve ? await kbob().approve(ref, { onlyPending: true }) : await kbob().reject(ref, { onlyPending: true });
+    reply = { replace_original: true, text: `KBOB ${record.version} ${approve ? "approved" : "rejected"} by ${who}.` };
   } catch (error) {
-    return NextResponse.json({ replace_original: false, text: `Could not update KBOB ${version}: ${(error as Error).message}` });
+    reply = { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${(error as Error).message}` };
   }
+  // Slack ignores the response body for block_actions; the message is updated through response_url.
+  if (typeof payload.response_url === "string" && payload.response_url.startsWith("https://hooks.slack.com/")) {
+    await fetch(payload.response_url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(reply),
+    }).catch((error) => console.error("[kbob] Slack response_url failed", error));
+  }
+  return new NextResponse(null, { status: 200 });
 }
