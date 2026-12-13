@@ -220,7 +220,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
   async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
     try {
-      const before = await store.getDataset(current); // vercelStore caps this read at 10 s
+      const before = await store.getDataset(current);
       return before && compareMaterials(current.id, before.materials, materials);
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);
