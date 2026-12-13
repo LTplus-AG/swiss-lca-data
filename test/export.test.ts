@@ -7,6 +7,12 @@ const post = (body: unknown, type = "application/json") =>
 describe("excel export", () => {
   it("refuses non-JSON bodies", async () => {
     expect((await post({}, "text/plain")).status).toBe(415);
+    expect((await post({}, "application/jsonp")).status).toBe(415);
+    expect((await post({}, "application/json-patch+json")).status).toBe(415);
+  });
+  it("accepts JSON with parameters", async () => {
+    const body = { materials: [], metadata: { exportInfo: {} } };
+    expect((await post(body, "Application/JSON ; charset=utf-8")).status).toBe(200);
   });
   it("refuses null exportInfo and non-object rows with 400", async () => {
     expect((await post({ materials: [], metadata: { exportInfo: null } })).status).toBe(400);

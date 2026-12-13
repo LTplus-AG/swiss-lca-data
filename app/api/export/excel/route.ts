@@ -8,7 +8,8 @@ const MAX_ROWS = 5000;
  * stops another site from making a visitor download a file of its choosing.
  */
 export async function POST(request: Request) {
-  if (!request.headers.get("content-type")?.trim().toLowerCase().startsWith("application/json")) {
+  const mediaType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
     return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
   try {
