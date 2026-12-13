@@ -10,6 +10,12 @@ describe("excel export", () => {
     expect((await post({}, "application/jsonp")).status).toBe(415);
     expect((await post({}, "application/json-patch+json")).status).toBe(415);
   });
+  it("answers malformed JSON with 400, not 500", async () => {
+    const res = await POST(
+      new Request("http://x/api/export/excel", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }) as never,
+    );
+    expect(res.status).toBe(400);
+  });
   it("accepts JSON with parameters", async () => {
     const body = { materials: [], metadata: { exportInfo: {} } };
     expect((await post(body, "Application/JSON ; charset=utf-8")).status).toBe(200);

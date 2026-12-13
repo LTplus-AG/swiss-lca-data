@@ -64,6 +64,8 @@ describe("legacy read routes kept for existing consumers", () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({ success: true, version: "9.0", count: 352 });
     expect(body.materials).toHaveLength(352);
+    expect((await get(await import("@/api/kbob/materials/all/route"), "?version=9.0")).status).toBe(200);
+    expect((await get(await import("@/api/kbob/materials/all/route"), "?version=7.0")).status).toBe(404);
   });
 
   it("materials/random returns a sample, for a version too", async () => {
@@ -82,6 +84,8 @@ describe("legacy read routes kept for existing consumers", () => {
     const found = (await get(route, "?search=kalksandstein")).body.materials;
     expect(found.totalItems).toBeGreaterThan(0);
     expect(found.data.every((m: object) => JSON.stringify(m).toLowerCase().includes("kalksandstein"))).toBe(true);
+    expect((await get(route, "?version=9.0")).status).toBe(200);
+    expect((await get(route, "?version=7.0")).status).toBe(404);
   });
 
   it("materials/stats uses the requested version and says which", async () => {
