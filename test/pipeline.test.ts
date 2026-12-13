@@ -126,7 +126,7 @@ describe("KBOB update path", () => {
   it("lets Slack buttons act only on pending records", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id, { onlyPending: true });
-    await expect(ctx.pipeline.approve(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
+    await expect(ctx.pipeline.approve(record.id, { onlyPending: true })).rejects.toThrow(/already approved/);
     await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
   });
 

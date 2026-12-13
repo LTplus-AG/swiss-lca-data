@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { safeEqual } from "../auth";
-import { BusyError, ConflictError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
+import { AlreadyDecidedError, BusyError, ConflictError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
 
 export const APPROVE_ACTION = "approve_kbob_ingestion";
 export const REJECT_ACTION = "reject_kbob_ingestion";
@@ -111,8 +111,7 @@ export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http
 
 export type SlackReply = { replace_original: boolean; text: string };
 
-// A click that finds the decision lock held waits this long for it. Most of the deciding
-// routes' 60 s maxDuration; a decision normally holds the lock for a few seconds.
+// A click that finds the decision lock held retries for up to 30 s (see LOCK_TTL_S in store.ts).
 const BUSY_RETRY_MS = 1_000;
 const BUSY_RETRIES = 30;
 
@@ -124,31 +123,26 @@ export async function decideFromSlack(
   who: string,
   wait = (ms: number) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<SlackReply> {
-  try {
-    // A double click usually lands while the first holds the lock: wait for it to finish.
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await decide(pipeline, ref, approve, who);
-      } catch (error) {
-        if (!(error instanceof BusyError) || attempt === BUSY_RETRIES) throw error;
-        await wait(BUSY_RETRY_MS);
-      }
+  let error: unknown;
+  for (let attempt = 1; attempt <= BUSY_RETRIES; attempt++) {
+    try {
+      return await decide(pipeline, ref, approve, who);
+    } catch (e) {
+      error = e;
+      if (!(e instanceof BusyError)) break;
+      await wait(BUSY_RETRY_MS);
     }
-  } catch (error) {
-    // A repeated click (lost reply, a double click, or a decision made elsewhere) finds the record
-    // already decided. Say so without crediting this clicker.
-    const state = await pipeline.getState().catch(() => null);
-    const decided = state?.versions.find((v) => v.id === ref);
-    if (state && decided?.status === (approve ? "approved" : "rejected")) {
-      const note = approve ? (decided.id === state.current?.id ? " It is current." : " It is not current.") : "";
-      return { replace_original: true, text: `KBOB ${decided.version} is already ${decided.status}.${note}` };
-    }
-    // Our own errors explain themselves; anything else (KV, Blob) stays in the server log.
-    const known = error instanceof ConflictError || error instanceof UnknownVersionError;
-    if (!known) console.error("[kbob] Slack decision failed", error);
-    const reason = known ? (error as Error).message : "internal error, see the server log";
-    return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${reason}` };
   }
+  // A repeated click (lost reply, double click, a decision made elsewhere): credit no one.
+  if (error instanceof AlreadyDecidedError) {
+    const note = approve ? (error.current ? " It is current." : " It is not current.") : "";
+    return { replace_original: true, text: `KBOB ${error.record.version} is already ${error.record.status}.${note}` };
+  }
+  // Our own errors explain themselves; anything else (KV, Blob) stays in the server log.
+  const known = error instanceof ConflictError || error instanceof UnknownVersionError;
+  if (!known) console.error("[kbob] Slack decision failed", error);
+  const reason = known ? (error as Error).message : "internal error, see the server log";
+  return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${reason}` };
 }
 
 async function decide(pipeline: KbobPipeline, ref: string, approve: boolean, who: string): Promise<SlackReply> {

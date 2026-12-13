@@ -185,13 +185,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
    * rejected record is only reachable by id, so a label can never bring back a
    * file someone rejected.
    */
-  async function findForAction(ref: string, onlyPending = false) {
+  async function findForAction(ref: string, outcome: "approved" | "rejected", onlyPending = false) {
     const state = await getState();
     const found =
       pick(state, ref, (v) => v.status === "pending") ??
       (onlyPending ? null : pick(state, ref, (v) => v.id === ref || v.status === "approved"));
-    if (!found) throw onlyPending ? new ConflictError(`No pending KBOB version "${ref}".`) : new UnknownVersionError(ref);
-    return { state, found };
+    if (found) return { state, found };
+    if (!onlyPending) throw new UnknownVersionError(ref);
+    // A repeated button click: the record was decided already, by this click's twin or elsewhere.
+    const byId = state.versions.find((v) => v.id === ref);
+    if (byId?.status === outcome) throw new AlreadyDecidedError(byId, byId.id === state.current?.id);
+    throw new ConflictError(`No pending KBOB version "${ref}".`);
   }
 
   /** Approve and reject read state and write under one lock, so decisions never interleave. */
@@ -261,7 +265,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(async () => {
-        const { state, found } = await findForAction(ref, options.onlyPending);
+        const { state, found } = await findForAction(ref, "approved", options.onlyPending);
         const record = { ...found, status: "approved" as const };
         const makeCurrent =
           options.current === "unless-older"
@@ -277,7 +281,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
     reject: (ref: string, options: { onlyPending?: boolean } = {}) =>
       decide(async () => {
-        const { state, found } = await findForAction(ref, options.onlyPending);
+        const { state, found } = await findForAction(ref, "rejected", options.onlyPending);
         if (found.status === "rejected") throw new ConflictError(`${found.id} is already rejected.`);
         if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
         if (found.status === "approved" && found.id !== ref) {
@@ -328,6 +332,17 @@ export class UnknownVersionError extends Error {
 /** The request conflicts with the current state (e.g. rejecting the current version). */
 export class ConflictError extends Error {
   name = "ConflictError";
+}
+
+/** An `onlyPending` action on a record that already has that outcome. */
+export class AlreadyDecidedError extends ConflictError {
+  name = "AlreadyDecidedError";
+  constructor(
+    readonly record: VersionRecord,
+    readonly current: boolean,
+  ) {
+    super(`${record.id} is already ${record.status}.`);
+  }
 }
 
 /** Another decision holds the lock. Retrying shortly is safe. */
