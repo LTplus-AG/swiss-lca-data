@@ -50,6 +50,16 @@ describe("Slack messages", () => {
     expect(JSON.stringify(message)).toContain("12 warnings");
   });
 
+  it("keeps the message section within Slack's 3000 characters when warnings are long", () => {
+    const long = Array.from({ length: 20 }, (_, i) => `${i}: ${"x".repeat(2000)}`);
+    const longUrls = { ...record, sourceUrl: `https://kbob.example/${"a".repeat(200)}.xlsx`, datasetUrl: `https://blob.example/${"b".repeat(200)}` };
+    const message = formatEvent({ kind: "pending", record: longUrls, warnings: long, previous: null, replacesSameLabel: true });
+    const section = (message.blocks as any[]).find((b) => b.type === "section").text.text as string;
+    expect(section.length).toBeLessThanOrEqual(3000);
+    expect(section).toContain("20 warnings");
+    expect(section).toContain(longUrls.datasetUrl);
+  });
+
   it("puts approve and reject buttons carrying the version on a pending event", () => {
     const message = formatEvent({ kind: "pending", record, warnings: ["row 9: no unit."], previous: null, replacesSameLabel: false });
     const actions = (message.blocks as any[]).find((b) => b.type === "actions").elements;

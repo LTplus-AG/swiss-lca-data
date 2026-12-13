@@ -31,6 +31,9 @@ async function postJson(http: typeof fetch, url: string, body: unknown, what: st
   }
 }
 
+/** Slack refuses a section over 3000 characters; eight clipped warnings leave room for the rest. */
+const clip = (warning: string) => (warning.length > 200 ? `${warning.slice(0, 199)}…` : warning);
+
 export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[] } {
   switch (event.kind) {
     case "pending": {
@@ -43,7 +46,7 @@ export function formatEvent(event: KbobEvent): { text: string; blocks?: unknown[
         ? `\n:warning: KBOB published a different file under the existing label ${record.version} (sha256 ${record.sha256.slice(0, 12)}). Compare before approving.`
         : "";
       const warningText = warnings.length
-        ? `\n*${warnings.length} warnings:*\n${warnings.slice(0, 8).map((w) => `• ${w}`).join("\n")}${warnings.length > 8 ? "\n• …" : ""}`
+        ? `\n*${warnings.length} warnings:*\n${warnings.slice(0, 8).map((w) => `• ${clip(w)}`).join("\n")}${warnings.length > 8 ? "\n• …" : ""}`
         : record.warnings
           ? `\n*${record.warnings} warnings*, listed in the parsed dataset.`
           : "";
