@@ -57,7 +57,7 @@ export function recordId(version: string, sha256: string) {
 /**
  * A fresh path per ingest. Two checks can ingest the same file at once; each writes its own
  * files, and the record addRecord lets in names the winner's, so nothing approved is rewritten.
- * The loser's files stay behind unreferenced; the race needs two checks on one new file.
+ * A losing or failed ingest leaves its files unreferenced.
  */
 const datasetKey = (dataset: KbobDataset) =>
   `kbob/v1/${recordId(dataset.source.version, dataset.source.sha256)}/${randomUUID()}`;

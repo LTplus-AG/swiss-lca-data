@@ -145,9 +145,9 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
     expect(() => parseKbobWorkbook(noMasonryHeading)).toThrow(/02\.001 .* under group 01/);
   });
 
-  it("skips a material row without an ID and says so", () => {
+  it("keeps a material row without an ID and says so", () => {
     const { materials, warnings } = parseKbobWorkbook(mutateV9((rows) => void (rows.find((r) => r[0] === "02.002.01")![0] = null)));
-    expect(materials).toHaveLength(351);
+    expect(materials).toHaveLength(352);
     expect(warnings.some((w) => w.startsWith("no id Kalksandstein, FBB: no ID"))).toBe(true);
   });
 
