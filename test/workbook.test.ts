@@ -14,7 +14,10 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
     expect(declaring("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
     expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6.")).toBe("6.0");
     expect(() => declaring("KBOB/ecobau-Liste 2022, Version 8.02a")).toThrow(/declares no version/);
-  });
+    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9.0-rc1")).toThrow(/declares no version/);
+    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9..0")).toThrow(/declares no version/);
+    expect(() => declaring("KBOB/ecobau-Liste 2022, Version 9.0, Entwurf")).toThrow(/declares no version/);
+  }, 30_000); // seven workbook rewrites
 
   it("reads every material row once", () => {
     expect(materials).toHaveLength(352);

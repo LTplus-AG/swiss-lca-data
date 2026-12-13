@@ -244,6 +244,33 @@ describe("KBOB update path", () => {
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
+  it("keeps a superseded file out of label reads once current moves to another label", async () => {
+    const now = setupServing(V9_REUPLOAD); // KBOB serves the replacement
+    const { record: replacement } = await now.check(); // 09:00
+    await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
+    // The original arrives later (a delayed listing) and is approved from the job as superseded.
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ superseded: true });
+
+    const other = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    await other.approve((await other.ingestVersion("8.02")).record.id);
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+    expect((await other.published()).versions.find((v) => v.version === "9.0")?.id).toBe(replacement.id);
+    expect((await other.getDataset(original.id))!.source.sha256).toBe(original.sha256); // by id it stays reachable
+  });
+
+  it("marks the earlier approved file superseded when KBOB's current file is approved over it", async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+    await now.approve(original.id, { onlyPending: true, current: "unless-older" }); // nothing current yet
+    expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+
+    const other = setup({ [V802_URL]: V9_AS_802, [V9_URL]: V9_REUPLOAD }, ctx.dir).pipeline;
+    await other.approve((await other.ingestVersion("8.02")).record.id);
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+  });
+
   it("serves KBOB's replacement for its label after a slow download of the original finishes last", async () => {
     // The original's download starts at 08:59, before KBOB swaps the file, and finishes at 09:05.
     let clock = "2026-12-13T08:59:00Z";
@@ -555,6 +582,19 @@ describe("KBOB downloads", () => {
       expect(ctx.requested).toEqual([KBOB_PAGE_URL]);
       expect(ctx.events.at(-1)).toMatchObject({ kind: "failed" });
       expect((await ctx.pipeline.getState()).versions).toEqual([]);
+    }
+  });
+
+  it("refuses a KBOB URL with credentials in it, without repeating them", async () => {
+    const withCredentials = "https://user:hunter2@www.kbob.admin.ch/V9.0.xlsx";
+    const cases: Record<string, string | (() => Response)>[] = [{ [KBOB_PAGE_URL]: listing(withCredentials) }, { [V9_URL]: redirectTo(withCredentials) }];
+    for (const files of cases) {
+      const ctx = setup({ ...files, [withCredentials]: V9 });
+      const error = await ctx.pipeline.check().catch((e) => e);
+      expect(error.message).toMatch(/^Refusing https:\/\/www\.kbob\.admin\.ch\/V9\.0\.xlsx: /);
+      expect(error).not.toBeInstanceOf(KbobUnreachableError);
+      expect(JSON.stringify(ctx.events)).not.toMatch(/hunter2|user:/);
+      expect(ctx.requested).not.toContain(withCredentials);
     }
   });
 

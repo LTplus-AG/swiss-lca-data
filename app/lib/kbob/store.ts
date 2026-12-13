@@ -19,6 +19,11 @@ export type VersionRecord = {
   status: VersionStatus;
   /** Where the stored v1 dataset can be downloaded. */
   datasetUrl: string;
+  /**
+   * Set on approval when KBOB serves another file under this label. A label then resolves to
+   * another approved record first; the record id still reaches this one.
+   */
+  superseded?: true;
 };
 
 /**

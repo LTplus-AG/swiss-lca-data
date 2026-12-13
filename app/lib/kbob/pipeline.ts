@@ -79,7 +79,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   async function get(url: string, signal = AbortSignal.timeout(20_000)): Promise<Uint8Array> {
     // Redirects are followed by hand, so each hop is checked before it is requested.
     for (let hops = 0, target = url; ; hops++) {
-      if (new URL(target).origin !== KBOB_ORIGIN) throw new Error(`Refusing ${target}: KBOB files must come from ${KBOB_ORIGIN}.`);
+      const parsed = new URL(target);
+      if (parsed.origin !== KBOB_ORIGIN || parsed.username || parsed.password) {
+        throw new Error(`Refusing ${withoutCredentials(parsed)}: KBOB files must come from ${KBOB_ORIGIN}, without credentials.`);
+      }
       const res = await reach(target, () => http(target, { headers: { "User-Agent": USER_AGENT }, redirect: "manual", signal }));
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (!location && res.ok) return new Uint8Array(await reach(target, () => res.arrayBuffer()));
@@ -140,9 +143,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (byId) return accept(byId) ? byId : null;
     const label = normalizeVersion(ref);
     const candidates = state.versions.filter((v) => v.version === label && accept(v));
+    // A file KBOB no longer serves under its label only answers for the label when nothing else does.
     return (
       candidates.find((v) => v.id === state.current?.id) ??
-      candidates.sort((a, b) => b.ingestedAt.localeCompare(a.ingestedAt))[0] ??
+      candidates.sort((a, b) => Number(!!a.superseded) - Number(!!b.superseded) || b.ingestedAt.localeCompare(a.ingestedAt))[0] ??
       null
     );
   }
@@ -318,22 +322,27 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
-        const record = { ...found, status: "approved" as const };
         const unlessOlder = options.current === "unless-older";
         const notOlder = !state.current || compareVersions(found.version, state.current.version) >= 0;
+        const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
-        // a slow download finishes last. Ask KBOB.
+        // a slow download or a delayed listing finishes last. Ask KBOB.
         // With nothing current, any approved file beats serving none.
-        const superseded =
-          unlessOlder &&
-          state.current !== null &&
-          notOlder &&
-          state.versions.some((v) => v.version === found.version && v.id !== found.id) &&
-          (await servedSha256(found.version)) !== found.sha256;
+        const askKbob = unlessOlder && state.current !== null && notOlder && sameLabel.length > 0;
+        const served = askKbob && (await servedSha256(found.version)) === found.sha256;
+        const superseded = askKbob && !served;
+        const record: VersionRecord = { ...found, status: "approved", ...(superseded && { superseded: true as const }) };
         const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
+        // KBOB serves this file, so the other approved files under its label are its past.
+        // A failed mark only costs label order, not the approval that already happened.
+        if (served) {
+          for (const old of sameLabel.filter((v) => v.status === "approved" && !v.superseded)) {
+            await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
+          }
+        }
         const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });
         return { record, current, superseded };
@@ -374,6 +383,12 @@ function stored<T>(record: VersionRecord, file: T | null): T {
 
 function newest(versions: VersionRecord[], status: VersionRecord["status"]) {
   return versions.filter((v) => v.status === status).sort(compareRecords).at(-1) ?? null;
+}
+
+function withoutCredentials(url: URL): string {
+  const copy = new URL(url);
+  copy.username = copy.password = "";
+  return copy.toString();
 }
 
 /** Runs a request step, turning a network failure or timeout into KbobUnreachableError. */
