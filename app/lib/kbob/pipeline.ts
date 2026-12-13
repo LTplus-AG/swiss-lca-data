@@ -325,19 +325,20 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
-        // With nothing current, any approved file beats serving none.
-        const askKbob = unlessOlder && state.current !== null && notOlder && sameLabel.length > 0;
+        const askKbob = unlessOlder && notOlder && sameLabel.length > 0;
         const served = askKbob && (await servedSha256(found.version)) === found.sha256;
         const superseded = askKbob && !served;
-        const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
+        // With nothing current, any approved file beats serving none, but one KBOB replaced stays superseded.
+        const makeCurrent = unlessOlder ? notOlder && (!superseded || !state.current) : options.current !== false;
         // Becoming current makes it its label's file; any other approval keeps what was decided before.
-        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || (makeCurrent ? undefined : found.superseded) };
+        const labelsFile = makeCurrent && !superseded;
+        const record: VersionRecord = { ...found, status: "approved", superseded: superseded || (labelsFile ? undefined : found.superseded) };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
         // The other approved files under its label are its past. A failed mark only costs label
         // order, not the approval that already happened.
-        if (makeCurrent) {
+        if (labelsFile) {
           for (const old of sameLabel.filter((v) => v.status === "approved" && !v.superseded)) {
             await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
           }

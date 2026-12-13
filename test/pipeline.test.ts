@@ -50,7 +50,8 @@ describe("KBOB update path", () => {
   };
   /**
    * KBOB replaced 9.0: the replacement is ingested at 09:00, a delayed listing ingests the original
-   * at 09:05. Both are approved as Slack would, the original first while nothing is current.
+   * at 09:05. The original is approved first while nothing is current (as Slack would, unless
+   * `originalOptions` says otherwise), then the replacement as Slack would.
    */
   const approveOriginalThenReplacement = async (originalOptions: Parameters<KbobPipeline["approve"]>[1] = { onlyPending: true, current: "unless-older" }) => {
     const { record: replacement } = await setupServing(V9_REUPLOAD).check();
@@ -325,6 +326,17 @@ describe("KBOB update path", () => {
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
+  it("does not let a stale file Slack makes current, with nothing current before, take its label", async () => {
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check(); // 09:00
+    const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
+    const now = setupServing(V9_REUPLOAD);
+    await now.approve(replacement.id, { current: false });
+    expect((await now.approve(original.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+  });
+
   it("serves KBOB's replacement for its label after a slow download of the original finishes last", async () => {
     // The original's download starts at 08:59, before KBOB swaps the file, and finishes at 09:05.
     let clock = "2026-12-13T08:59:00Z";
@@ -362,7 +374,9 @@ describe("KBOB update path", () => {
     await setup({ [V9_URL]: V9_REUPLOAD }, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
     const now = setupServing(V9_REUPLOAD);
 
-    expect((await now.approve(original.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
+      "KBOB 9.0 approved by ana. It is now current, but KBOB no longer serves this file under 9.0: approve its replacement.",
+    );
     expect((await now.getState()).current?.id).toBe(original.id);
   });
 
