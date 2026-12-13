@@ -151,7 +151,7 @@ async function decide(pipeline: KbobPipeline, ref: string, approve: boolean, who
     const stale = `KBOB no longer serves this file under ${record.version}`;
     const note = !superseded
       ? current ? "It is now current." : "Published as an older version; current is unchanged."
-      : current ? `It is now current, though ${stale}.` : `${stale}, so current is unchanged.`;
+      : current ? `It is now current, though ${stale}.` : `${stale}, so it was not made current.`;
     return { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${note}` };
   }
   const record = await pipeline.reject(ref, { onlyPending: true });

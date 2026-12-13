@@ -254,7 +254,7 @@ describe("KBOB update path", () => {
     await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
 
     expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. KBOB no longer serves this file under 9.0, so current is unchanged.",
+      "KBOB 9.0 approved by ana. KBOB no longer serves this file under 9.0, so it was not made current.",
     );
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
@@ -364,6 +364,31 @@ describe("KBOB update path", () => {
       expect((await now.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
       expect((await now.getState()).current?.version).toBe("9.0");
     });
+
+    it("lets the first approved 8.02 keep the label when KBOB no longer lists 8.02", async () => {
+      const { original, replacement } = await ingest802Pair();
+      const page = `<a href="${V9_URL}" aria-label="Download Ökobilanzdaten im Baubereich (Version 9.0) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
+      const unlisted = setup({ [KBOB_PAGE_URL]: page }, ctx.dir).pipeline;
+      expect((await unlisted.approve(replacement.id, slack)).superseded).toBe(false);
+      expect((await unlisted.approve(original.id, slack)).superseded).toBe(true);
+      expect((await unlisted.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
+    });
+  });
+
+  it("makes a newer label current from Slack when KBOB no longer lists it", async () => {
+    const { now, replacement } = await ingestReplacementThenOriginal();
+    await setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline.ingestVersion("8.02").then(({ record }) => now.approve(record.id));
+    const page = `<a href="${V802_URL}" aria-label="Download Ökobilanzdaten im Baubereich (Version 8.02) . XLSX, 1 kB, 1. Dezember 2026">x</a>`;
+    const unlisted = setup({ [KBOB_PAGE_URL]: page }, ctx.dir).pipeline;
+    expect(await unlisted.approve(replacement.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: true, superseded: false });
+  });
+
+  it("never supersedes the current record on an admin re-approve", async () => {
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
+    await now.approve(original.id);
+    // Two holders under one label, as after a failed superseded mark.
+    await fileStore(ctx.dir).putRecord({ ...replacement, status: "approved" });
+    expect((await now.approve(original.id, { current: false })).superseded).toBe(false);
   });
 
   it("does not let an admin backfill take the label from an approved file", async () => {
