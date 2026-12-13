@@ -193,15 +193,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   /**
    * Approve and reject look up their record and write under one lock, so decisions never
-   * interleave. When the lock is held, a lookup that fails anyway wins over "busy": an unknown
-   * version, or a Slack click on a record that is no longer pending, gets its real answer even
-   * while a dead holder's lock lives.
+   * interleave. When the lock is held, a failing lookup wins over "busy": an unknown version,
+   * or a Slack click on a record that is no longer pending, gets its real answer at once.
    */
   async function decide<L, T>(lookup: () => Promise<L>, run: (found: L) => Promise<T>): Promise<T> {
     const token = await store.tryLock();
     if (!token) {
-      // Unlocked read: in fileStore, record and pointer are separate writes, so a decided
-      // record's "current" flag can be a moment stale here.
+      // Unlocked read: in fileStore, record and pointer are separate writes, so this can see
+      // either half of a running approve (local dev only; KV writes both in one MULTI).
       await lookup();
       throw new BusyError("Another KBOB approve or reject is running. Try again.");
     }

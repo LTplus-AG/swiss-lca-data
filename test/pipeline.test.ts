@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createKbobPipeline, fileStore, type KbobEvent } from "@/lib/kbob";
+import { createKbobPipeline, fileStore, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
 import { PAGE, V802_URL, V9, V9_REUPLOAD, V9_URL } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
@@ -255,10 +255,11 @@ describe("KBOB update path", () => {
     expect(await store.tryLock()).not.toBeNull(); // released after the decision
   });
 
-  it("answers an unknown version with 404 semantics even while the lock is held", async () => {
+  it("answers an unknown version with UnknownVersionError even while the lock is held", async () => {
     await ctx.pipeline.check();
     await fileStore(ctx.dir).tryLock();
-    await expect(ctx.pipeline.approve("42.0")).rejects.toThrow(/Unknown KBOB version/);
+    await expect(ctx.pipeline.approve("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
+    await expect(ctx.pipeline.reject("42.0")).rejects.toBeInstanceOf(UnknownVersionError);
   });
 
   it("never lets a concurrent check overwrite a stored record or its decision", async () => {
