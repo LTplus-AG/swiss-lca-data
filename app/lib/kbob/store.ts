@@ -26,13 +26,12 @@ export type VersionRecord = {
  * keys, so concurrent writers (cron, Slack, admin) never overwrite each other.
  */
 export interface KbobStore {
-  listRecords(): Promise<VersionRecord[]>;
+  /** All records and the current record id, read together (one MULTI in KV). */
+  snapshot(): Promise<{ records: VersionRecord[]; currentId: string | null }>;
   /** Store a new record. False, and nothing written, when the id already exists. */
   addRecord(record: VersionRecord): Promise<boolean>;
   /** Write a record; with `makeCurrent`, also point current at it (atomically in KV, not in fileStore). */
   putRecord(record: VersionRecord, makeCurrent?: boolean): Promise<void>;
-  /** Id of the current record. */
-  getCurrent(): Promise<string | null>;
   putDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): Promise<{ datasetUrl: string }>;
   getDataset(record: VersionRecord): Promise<KbobDataset | null>;
   getLegacy(record: VersionRecord): Promise<LegacyMaterial[] | null>;
@@ -83,10 +82,13 @@ export function fileStore(dir: string): KbobStore {
   const fromUrl = (url: string) => file(url.replace(/^file:\/\//, ""));
 
   return {
-    async listRecords() {
+    async snapshot() {
       const names = await fs.readdir(file("records")).catch(() => [] as string[]);
-      const records = await Promise.all(names.filter((n) => n.endsWith(".json")).map((n) => readJson<VersionRecord>(file("records", n))));
-      return records.filter((r): r is VersionRecord => r !== null);
+      const [records, current] = await Promise.all([
+        Promise.all(names.filter((n) => n.endsWith(".json")).map((n) => readJson<VersionRecord>(file("records", n)))),
+        readJson<{ id: string }>(file("current.json")),
+      ]);
+      return { records: records.filter((r): r is VersionRecord => r !== null), currentId: current?.id ?? null };
     },
     async addRecord(record) {
       // link, unlike rename, never replaces an existing file.
@@ -108,7 +110,6 @@ export function fileStore(dir: string): KbobStore {
       await writeJson(file("records", `${record.id}.json`), record);
       if (makeCurrent) await writeJson(file("current.json"), { id: record.id });
     },
-    getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
     async putDataset(dataset, legacy) {
       const key = datasetKey(dataset);
       await writeJson(file(key, "dataset.json"), dataset);
@@ -163,8 +164,13 @@ export function vercelStore(): KbobStore {
   };
 
   return {
-    async listRecords() {
-      return Object.values((await (await kv()).hgetall<Record<string, VersionRecord>>(RECORDS_KEY)) ?? {});
+    async snapshot() {
+      const [records, currentId] = await (await kv())
+        .multi()
+        .hgetall<Record<string, VersionRecord>>(RECORDS_KEY)
+        .get<string>(CURRENT_KEY)
+        .exec();
+      return { records: Object.values(records ?? {}), currentId };
     },
     async addRecord(record) {
       return (await (await kv()).hsetnx(RECORDS_KEY, record.id, record)) === 1;
@@ -173,9 +179,6 @@ export function vercelStore(): KbobStore {
       const tx = (await kv()).multi().hset(RECORDS_KEY, { [record.id]: record });
       if (makeCurrent) tx.set(CURRENT_KEY, record.id);
       await tx.exec(); // MULTI/EXEC: no reader sees one write without the other
-    },
-    async getCurrent() {
-      return (await kv()).get<string>(CURRENT_KEY);
     },
     async putDataset(dataset, legacy) {
       const { put } = await import("@vercel/blob");

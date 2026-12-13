@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { safeEqual } from "../auth";
-import type { KbobEvent } from "./pipeline";
+import type { KbobEvent, KbobPipeline } from "./pipeline";
 
 export const APPROVE_ACTION = "approve_kbob_ingestion";
 export const REJECT_ACTION = "reject_kbob_ingestion";
@@ -95,7 +95,7 @@ export function verifySlackRequest(opts: {
 }
 
 /** Slack ignores the response body for block_actions; messages are updated through response_url. */
-export async function replyToSlack(responseUrl: unknown, reply: { replace_original: boolean; text: string }, http: typeof fetch = fetch) {
+export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http: typeof fetch = fetch) {
   if (typeof responseUrl !== "string" || !responseUrl.startsWith("https://hooks.slack.com/")) return;
   try {
     await http(responseUrl, {
@@ -108,3 +108,30 @@ export async function replyToSlack(responseUrl: unknown, reply: { replace_origin
     console.error("[kbob] Slack response_url failed", error);
   }
 }
+
+export type SlackReply = { replace_original: boolean; text: string };
+
+/** What an Approve or Reject click does, as the reply to post back. Only pending records are decided. */
+export async function decideFromSlack(pipeline: KbobPipeline, ref: string, approve: boolean, who: string): Promise<SlackReply> {
+  try {
+    if (approve) {
+      const { record, current } = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
+      return { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${currentNote(current)}` };
+    }
+    const record = await pipeline.reject(ref, { onlyPending: true });
+    return { replace_original: true, text: `KBOB ${record.version} rejected by ${who}.` };
+  } catch (error) {
+    // A repeated click (lost reply, a double click, or a decision made elsewhere) finds the record
+    // already decided. Say so without crediting this clicker.
+    const state = await pipeline.getState().catch(() => null);
+    const decided = state?.versions.find((v) => v.id === ref);
+    if (state && decided?.status === (approve ? "approved" : "rejected")) {
+      const note = approve ? ` ${currentNote(decided.id === state.current?.id)}` : "";
+      return { replace_original: true, text: `KBOB ${decided.version} is already ${decided.status}.${note}` };
+    }
+    return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${(error as Error).message}` };
+  }
+}
+
+const currentNote = (current: boolean) =>
+  current ? "It is now current." : "Published as an older version; current is unchanged.";

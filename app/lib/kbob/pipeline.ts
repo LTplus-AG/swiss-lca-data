@@ -82,12 +82,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   async function getState(): Promise<KbobState> {
-    const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
+    const { records: versions, currentId } = await store.snapshot();
     if (!currentId) return { current: null, versions };
     const pointed = versions.find((v) => v.id === currentId);
     if (pointed?.status === "approved") return { current: pointed, versions };
     // Only an approved record is ever served. The pointer names another kind only when a record
-    // was lost or a store edited by hand.
+    // was lost or a store edited by hand (or, in fileStore, a read overlapping an approve).
     console.error(`[kbob] current points at ${pointed?.status ?? "missing"} record ${currentId}; serving the newest approved one`);
     return { current: newest(versions, "approved"), versions };
   }
@@ -268,6 +268,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
             ? !state.current || compareRecords(found, state.current) >= 0
             : options.current !== false;
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
+        // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
         const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });

@@ -3,6 +3,7 @@ import { tmpdir } from "os";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, type KbobEvent } from "@/lib/kbob";
+import { decideFromSlack } from "@/lib/kbob/slack";
 import { PAGE, V802_URL, V9, V9_URL } from "./fixtures";
 
 const PAGE_URL = "https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich";
@@ -296,6 +297,30 @@ describe("KBOB update path", () => {
 
     expect((await slackApprove()).current).toBe(true);
     expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
+  });
+
+  it("answers a repeated Slack click without crediting the clicker", async () => {
+    const { record } = await ctx.pipeline.check();
+    expect((await decideFromSlack(ctx.pipeline, record.id, true, "ana")).text).toBe("KBOB 9.0 approved by ana. It is now current.");
+    // Lost reply, double click, or someone approved elsewhere: same answer.
+    expect(await decideFromSlack(ctx.pipeline, record.id, true, "bob")).toEqual({
+      replace_original: true,
+      text: "KBOB 9.0 is already approved. It is now current.",
+    });
+    // Reject on an approved record is a real conflict, not a repeat.
+    expect(await decideFromSlack(ctx.pipeline, record.id, false, "bob")).toMatchObject({ replace_original: false });
+  });
+
+  it("answers two simultaneous Slack clicks with one decision and one 'already'", async () => {
+    const { record } = await ctx.pipeline.check();
+    const replies = await Promise.all([
+      decideFromSlack(ctx.pipeline, record.id, false, "ana"),
+      decideFromSlack(ctx.pipeline, record.id, false, "bob"),
+    ]);
+    const texts = replies.map((r) => r.text).sort();
+    expect(ctx.events.filter((e) => e.kind === "rejected")).toHaveLength(1);
+    expect(texts.filter((t) => t === "KBOB 9.0 is already rejected.").length + texts.filter((t) => /Try again/.test(t)).length).toBe(1);
+    expect(texts.some((t) => /^KBOB 9\.0 rejected by (ana|bob)\.$/.test(t))).toBe(true);
   });
 
   it("refuses unknown versions", async () => {
