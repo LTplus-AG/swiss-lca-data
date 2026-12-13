@@ -873,7 +873,7 @@ export default function ApiAccessPage() {
 
     return `const baseUrl = "https://lcadata.ch"; 
 
-fetch('${fullUrl}')
+fetch(\`${fullUrl}\`)
   .then(response => response.json())
   .then(data => console.log(data))
   .catch(error => console.error('Error:', error));`;

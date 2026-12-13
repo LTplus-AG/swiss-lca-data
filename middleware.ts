@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { validKey } from "./app/lib/auth";
+import { adminKey } from "./app/lib/auth";
 import { rateLimiter } from "./app/middleware/rateLimit";
 
 // Non-GET routes that skip the key check here and decide in the route.
@@ -34,7 +34,7 @@ export function middleware(request: NextRequest) {
     return limited;
   }
 
-  const key = validKey(request);
+  const key = adminKey(request);
   const limited = rateLimiter(key ?? clientIp(request));
   if (limited.status === 429) return limited;
 

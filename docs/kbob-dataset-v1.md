@@ -14,7 +14,7 @@ No API key is needed. CORS is open (`*`).
 | `GET /api/v1/kbob/materials?version=9.0-9ae2dfecbbc1` | One exact dataset by id | 1 day |
 | `GET /api/v1/kbob/datasets/9.0-9ae2dfecbbc1.json` | The same, as a file download | 1 day |
 
-An unknown or unpublished version answers `404 {"error": "..."}`.
+An unknown or unpublished version answers `404 {"error": "..."}`. Responses by id are cached for a day, so a dataset unpublished later can still be served from a cache for up to 24 hours.
 
 **Pin by id.** An id is `<KBOB label>-<first 12 hex of the source file's sha256>`, and the content behind an id never changes. A label can point at a new id if KBOB replaces the file under the same label. `current` moves when a new version is approved.
 

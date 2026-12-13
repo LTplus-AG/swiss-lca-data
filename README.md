@@ -32,10 +32,8 @@ BLOB_READ_WRITE_TOKEN=...
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=...
 CLERK_SECRET_KEY=...
 
-# Keys for non-GET calls and a separate rate-limit bucket (comma-separated).
-# GET reads are public and need no key.
-API_KEYS=key1,key2
-# Admin keys for ingest/approve/check (comma-separated). Never reuse a read key.
+# Admin keys for ingest/approve/check (comma-separated). GET reads are public and
+# need no key. Old API_KEYS values that clients still send are ignored.
 ADMIN_API_KEYS=admin1
 
 # KBOB update path

@@ -11,13 +11,16 @@ const MAX_ROWS = 5000;
  * response as a download.)
  */
 export async function POST(request: Request) {
-  if (!request.headers.get("content-type")?.startsWith("application/json")) {
+  if (!request.headers.get("content-type")?.trim().toLowerCase().startsWith("application/json")) {
     return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
   try {
     const { materials, metadata } = await request.json();
-    if (!Array.isArray(materials) || materials.length > MAX_ROWS) {
-      return Response.json({ error: `materials must be an array of at most ${MAX_ROWS} rows` }, { status: 400 });
+    if (!Array.isArray(materials) || materials.length > MAX_ROWS || typeof metadata?.exportInfo !== "object") {
+      return Response.json(
+        { error: `Body must be { materials: object[] (at most ${MAX_ROWS}), metadata: { exportInfo: object } }` },
+        { status: 400 },
+      );
     }
 
     // Create workbook

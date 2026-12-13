@@ -29,6 +29,8 @@ describe("API middleware", () => {
   it("refuses writes without a key, and passes the cron, Slack and the xlsx export to their own checks", () => {
     expect(middleware(req("/api/kbob/ingest", { method: "POST" })).status).toBe(403);
     expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { authorization: "Bearer nope" } })).status).toBe(403);
+    // The old read key (once shipped in the browser bundle) authorizes no write.
+    expect(middleware(req("/api/kbob/ingest", { method: "POST", headers: { "x-api-key": "readkey" } })).status).toBe(403);
     // The cron is a GET, which middleware passes; the route checks CRON_SECRET.
     expect(middleware(req("/api/cron/kbob")).headers.get("x-middleware-next")).toBe("1");
     for (const path of ["/api/slack/interactive", "/api/export/excel"]) {
@@ -38,7 +40,7 @@ describe("API middleware", () => {
   });
 
   it("rate-limits reads by IP, keys or not, and keeps CORS on the 429", () => {
-    const from = (i: number) => req("/api/kbob/materials", { headers: { "x-real-ip": "203.0.113.7", "x-api-key": i % 2 ? "readkey" : `fake-${i}` } });
+    const from = (i: number) => req("/api/kbob/materials", { headers: { "x-real-ip": "203.0.113.7", "x-api-key": i % 2 ? "adminkey" : `fake-${i}` } });
     for (let i = 0; i < 300; i++) expect(middleware(from(i)).status).not.toBe(429);
     const limited = middleware(from(300));
     expect(limited.status).toBe(429);
