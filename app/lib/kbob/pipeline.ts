@@ -69,8 +69,11 @@ export type KbobPipeline = ReturnType<typeof createKbobPipeline>;
  */
 export function createKbobPipeline(deps: KbobPipelineDeps) {
   const { store } = deps;
-  // Logs the event without the parser warnings, which the check's answer carries.
-  const notify = deps.notify ?? (async (event: KbobEvent) => console.info("[kbob]", JSON.stringify(event, (key, value) => (key === "warnings" ? undefined : value))));
+  // Logs the event with a warning count; the check's answer carries the warnings themselves.
+  const notify =
+    deps.notify ??
+    (async (event: KbobEvent) =>
+      (event.kind === "failed" ? console.error : console.info)("[kbob]", JSON.stringify("warnings" in event ? { ...event, warnings: event.warnings.length } : event)));
   const http = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
 
@@ -217,7 +220,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** The summary is for the reviewer: losing it must not fail a check whose record is stored. */
   async function changesAgainst(current: VersionRecord, materials: KbobDataset["materials"]) {
     try {
-      const before = await store.getDataset(current);
+      // Bounded: the check runs inside the route's 60 s limit, after the download and the parse.
+      const before = await Promise.race([store.getDataset(current), new Promise<null>((resolve) => setTimeout(resolve, 10_000, null))]);
       return before && compareMaterials(current.id, before.materials, materials);
     } catch (error) {
       console.error(`[kbob] could not compare against ${current.id}`, error);
@@ -294,8 +298,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       return { current: state.current, versions, pending: newest(state.versions, "pending") };
     },
 
-    /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
-    check: () => reportFailure("check", async () => ingest((await listPublications())[0])),
+    /**
+     * Daily check: store the newest KBOB file as pending, unless it is already known. When that file
+     * is decided, the newest other pending record (a backfill) is offered for approval instead.
+     */
+    check: () =>
+      reportFailure("check", async (): Promise<CheckResult> => {
+        const result = await ingest((await listPublications())[0]);
+        if (result.record.status === "pending") return result;
+        const pending = newest((await getState()).versions, "pending");
+        return pending ? { status: "awaiting-approval", record: pending, warnings: [] } : result;
+      }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
     ingestVersion: (version: string) =>

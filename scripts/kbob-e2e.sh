@@ -38,7 +38,7 @@ scripts/kbob-gh.sh check
 record=$(output record)
 label=${record%%-*}
 pass "check stored $record as pending"
-[[ $(api /api/kbob/versions | jq -r '.currentVersion // "none"') == none ]] || fail "a pending record is served"
+api /api/kbob/versions | jq -e '.success != false and .currentVersion == null' >/dev/null || fail "a pending record is served"
 pass "nothing is served before approval"
 
 # 2. The approval job publishes exactly that record.
@@ -60,14 +60,19 @@ pass "next check is up-to-date, so the approve job would not run"
 scripts/kbob-gh.sh approve "$record" 2>/dev/null && fail "approved the same record twice"
 pass "a second approval of $record is refused"
 
-# 4. Reject: an older release ingested by hand is rejected by record id and stays unpublished.
+# 4. Reject: an older release ingested by hand is offered by the next check, rejected by record id,
+#    and stays unpublished.
+older_label=$(KBOB_STORE_DIR="$store" npm run -s kbob -- publications | jq -r '.[1].version')
 older=$(api /api/kbob/ingest -X POST -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
-  --data '{"version":"8.02"}' | jq -r .record.id)
-[[ $older == 8.02-* ]] || fail "could not ingest 8.02: $older"
+  --data "{\"version\":\"$older_label\"}" | jq -r .record.id)
+[[ $older == "$older_label"-* ]] || fail "could not ingest $older_label: $older"
+scripts/kbob-gh.sh check
+[[ $(output record) == "$older" && $(output needs_approval) == true ]] || fail "check did not offer the backfill $older"
+pass "check offers the pending backfill $older"
 scripts/kbob-gh.sh reject "$older"
 scripts/kbob-gh.sh reject "$older" 2>/dev/null && fail "rejected the same record twice"
 [[ $(api /api/kbob/versions | jq -r .currentVersion) == "$label" ]] || fail "reject moved current"
-[[ $(api "/api/kbob/materials?version=8.02" -o /dev/null -w '%{http_code}') == 404 ]] || fail "rejected 8.02 is served"
+[[ $(api "/api/kbob/materials?version=$older_label" -o /dev/null -w '%{http_code}') == 404 ]] || fail "rejected $older_label is served"
 pass "reject of $older keeps it unpublished and current on $label"
 
 echo "All end-to-end checks passed against live KBOB."

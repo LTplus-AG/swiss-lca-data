@@ -537,6 +537,17 @@ describe("KBOB update path", () => {
     expect((await pipeline.getState()).current?.id).toBe(nine.id);
   });
 
+  it("offers a pending backfill for approval when KBOB's newest file is already decided", async () => {
+    await ctx.pipeline.check();
+    await ctx.pipeline.approve("9.0");
+    const { pipeline } = setup({ [V802_URL]: V9_AS_802 }, ctx.dir);
+    const { record: backfill } = await pipeline.ingestVersion("8.02");
+
+    expect(await pipeline.check()).toMatchObject({ status: "awaiting-approval", record: { id: backfill.id } });
+    await pipeline.reject(backfill.id);
+    expect((await pipeline.check()).status).toBe("up-to-date");
+  });
+
   it("approves a backfill through the approval job without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");

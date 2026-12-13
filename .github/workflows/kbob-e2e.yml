@@ -8,6 +8,8 @@ on:
       - "app/lib/**"
       - "app/api/**"
       - "middleware.ts"
+      - "test/**"
+      - "vitest.config.*"
       - "scripts/kbob-*"
       - ".github/workflows/kbob-*"
       - "package.json"

@@ -109,7 +109,7 @@ Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 2. **approve** waits in the `kbob-approval` environment. GitHub notifies the required reviewers (email, web, mobile app). *Approve and deploy* publishes exactly the record the check stored; *Reject* leaves it pending, and the next morning asks again. A newer run replaces a waiting one.
 3. To reject a file for good, run the workflow by hand with the record id (`9.0-9ae2dfecbbc1`) as the `reject` input. That also needs a reviewer.
 
-A failed check fails the run, and GitHub emails about failed scheduled runs. All steps are in `scripts/kbob-gh.sh`, which runs the same way locally.
+When KBOB's newest file is already decided, the check offers the newest other pending record (a backfill) instead. A failed check fails the run, and GitHub emails about failed scheduled runs. GitHub turns off scheduled workflows in a public repository after 60 days without activity; it emails first, and *Enable workflow* on the Actions tab turns it back on. The Vercel cron in `vercel.json` keeps storing new files meanwhile, so the next run asks about them. All steps are in `scripts/kbob-gh.sh`, which runs the same way locally.
 
 Setup, once:
 
@@ -117,7 +117,7 @@ Setup, once:
 - Environment `kbob-approval`: add the required reviewers, allow only the `main` branch, and add the environment secret `KBOB_ADMIN_KEY`, one of the `ADMIN_API_KEYS` values. Only approved jobs can read it.
 - Optional repository variable `KBOB_API_URL` to point the workflow elsewhere (default `https://www.lcadata.ch`).
 
-`.github/workflows/kbob-e2e.yml` tests all of this on every pull request that touches the app: it builds the app, starts it with a throwaway file store, and runs `scripts/kbob-e2e.sh` against the live KBOB site through the same script.
+`.github/workflows/kbob-e2e.yml` runs the unit tests and tests all of this on every pull request that touches the KBOB code or the tests: it builds the app, starts it with a throwaway file store, and runs `scripts/kbob-e2e.sh` against the live KBOB site through the same script.
 
 The same commands run locally against a directory store:
 
