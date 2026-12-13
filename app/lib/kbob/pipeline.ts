@@ -74,7 +74,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
   async function getState(): Promise<KbobState> {
     const [versions, currentId] = await Promise.all([store.listRecords(), store.getCurrent()]);
-    // Only an approved record can be current, even if a racing reject landed after setCurrent.
+    // Only an approved record can be current. If a racing reject lands after an approve's
+    // setCurrent, this fails closed: reads error until someone approves again, rather than
+    // serving the rejected file.
     return { current: versions.find((v) => v.id === currentId && v.status === "approved") ?? null, versions };
   }
 
@@ -223,11 +225,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     },
 
     async reject(ref: string, options: { onlyPending?: boolean } = {}) {
-      const { found } = await findForAction(ref, options.onlyPending);
-      // Re-read the pointer: an approve may have moved it since getState().
-      if (found.id === (await store.getCurrent())) {
-        throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
-      }
+      const { state, found } = await findForAction(ref, options.onlyPending);
+      if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
       const record = { ...found, status: "rejected" as const };
       await store.putRecord(record);
       await notify({ kind: "rejected", record });

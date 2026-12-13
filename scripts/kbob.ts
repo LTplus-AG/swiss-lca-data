@@ -7,11 +7,9 @@
  * Without KBOB_STORE_DIR it uses Vercel KV + Blob. Their env vars come from
  * the shell or from .env.local (`vercel env pull`).
  */
-import { existsSync } from "fs";
 import { kbob } from "../app/lib/kbob";
 
 async function main() {
-  if (existsSync(".env.local")) process.loadEnvFile(".env.local");
   const [command, version] = process.argv.slice(2);
   const pipeline = kbob();
   const need = () => {

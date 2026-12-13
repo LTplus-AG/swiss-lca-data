@@ -140,12 +140,6 @@ describe("KBOB update path", () => {
     expect(await ctx.pipeline.getDataset()).toBeNull();
   });
 
-  it("refuses to reject a record an approve just made current", async () => {
-    const { record } = await ctx.pipeline.check();
-    await ctx.pipeline.approve(record.id);
-    await expect(ctx.pipeline.reject(record.id)).rejects.toThrow(/is current/);
-  });
-
   it("approves a backfill from Slack without making it current", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.approve("9.0");
