@@ -12,13 +12,30 @@ const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
 const pendingVersions = async (p: ReturnType<typeof setup>["pipeline"]) =>
   (await p.getState()).versions.filter((v) => v.status === "pending").map((v) => v.version);
 
+/** A pipeline on `dir` serving V9.0 whose dataset write waits for `release()`; `atWrite` resolves when it gets there. */
+function stalledAtWrite(dir: string, at?: string) {
+  let reached!: () => void;
+  let release!: () => void;
+  const atWrite = new Promise<void>((r) => (reached = r));
+  const resume = new Promise<void>((r) => (release = r));
+  const base = fileStore(dir);
+  const events: KbobEvent[] = [];
+  const pipeline = createKbobPipeline({
+    store: { ...base, putDataset: async (...args) => (reached(), await resume, base.putDataset(...args)) },
+    fetch: fakeFetch(),
+    notify: async (e) => void events.push(e),
+    now: at ? () => new Date(at) : undefined,
+  });
+  return { pipeline, events, atWrite, release };
+}
+
 describe("KBOB update path", () => {
   let ctx: ReturnType<typeof setup>;
   beforeEach(() => {
     ctx = setup();
   });
   /** A pipeline on ctx's store while KBOB serves `file` as 9.0. */
-  const setupServing = async (file: Uint8Array) => setup({ [V9_URL]: file }, ctx.dir).pipeline;
+  const setupServing = (file: Uint8Array) => setup({ [V9_URL]: file }, ctx.dir).pipeline;
 
   it("stores a new release as pending, serves nothing until approved, then serves it", async () => {
     const result = await ctx.pipeline.check();
@@ -199,22 +216,22 @@ describe("KBOB update path", () => {
 
   it("does not let Slack make a delayed download of a replaced file current", async () => {
     // KBOB now serves the replacement. The original's download started earlier but finished later.
-    const { record: replacement } = await (await setupServing(V9_REUPLOAD)).check();
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check();
     const delayed = setup({}, ctx.dir, "2026-12-13T09:05:00Z");
     const { record: original } = await delayed.pipeline.check();
-    const now = await setupServing(V9_REUPLOAD);
+    const now = setupServing(V9_REUPLOAD);
     await now.approve(replacement.id, { onlyPending: true, current: "unless-older" });
 
     expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. KBOB now serves a different file under 9.0, so current is unchanged.",
+      "KBOB 9.0 approved by ana. KBOB no longer serves this file under 9.0, so current is unchanged.",
     );
     expect((await now.getState()).current?.id).toBe(replacement.id);
   });
 
   it("lets Slack make the file KBOB serves now current, even when it was ingested before the one it replaces", async () => {
-    const { record: replacement } = await (await setupServing(V9_REUPLOAD)).check();
+    const { record: replacement } = await setupServing(V9_REUPLOAD).check();
     const { record: original } = await setup({}, ctx.dir, "2026-12-13T09:05:00Z").pipeline.check();
-    const now = await setupServing(V9_REUPLOAD);
+    const now = setupServing(V9_REUPLOAD);
     await now.approve(original.id);
 
     expect((await now.approve(replacement.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
@@ -223,20 +240,10 @@ describe("KBOB update path", () => {
 
   it("tells Slack about a same-label file that a concurrent check stored first", async () => {
     // A downloads the original and stalls before writing; B stores the replacement meanwhile.
-    let reached!: () => void;
-    let release!: () => void;
-    const atWrite = new Promise<void>((r) => (reached = r));
-    const resume = new Promise<void>((r) => (release = r));
-    const base = fileStore(ctx.dir);
-    const events: KbobEvent[] = [];
-    const stalled = createKbobPipeline({
-      store: { ...base, putDataset: async (...args) => (reached(), await resume, base.putDataset(...args)) },
-      fetch: fakeFetch(),
-      notify: async (e) => void events.push(e),
-    });
+    const { pipeline: stalled, events, atWrite, release } = stalledAtWrite(ctx.dir);
     const a = stalled.check();
     await atWrite;
-    await (await setupServing(V9_REUPLOAD)).check();
+    await setupServing(V9_REUPLOAD).check();
     release();
 
     expect((await a).status).toBe("source-changed");
@@ -323,17 +330,7 @@ describe("KBOB update path", () => {
 
   it("never lets a concurrent check overwrite a stored record, its decision or its dataset", async () => {
     // B downloads the same file first but stalls before writing; A stores it and it gets approved.
-    let reached!: () => void;
-    let release!: () => void;
-    const atWrite = new Promise<void>((r) => (reached = r));
-    const resume = new Promise<void>((r) => (release = r));
-    const base = fileStore(ctx.dir);
-    const stalled = createKbobPipeline({
-      store: { ...base, putDataset: async (...args) => (reached(), await resume, base.putDataset(...args)) },
-      fetch: fakeFetch(),
-      notify: async () => {},
-      now: () => new Date("2026-12-13T09:05:00Z"),
-    });
+    const { pipeline: stalled, atWrite, release } = stalledAtWrite(ctx.dir, "2026-12-13T09:05:00Z");
     const b = stalled.check();
     await atWrite;
     const { record } = await ctx.pipeline.check();

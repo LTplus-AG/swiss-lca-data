@@ -149,7 +149,7 @@ async function decide(pipeline: KbobPipeline, ref: string, approve: boolean, who
   if (approve) {
     const { record, current, superseded } = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
     const note = superseded
-      ? `KBOB now serves a different file under ${record.version}, so current is unchanged.`
+      ? `KBOB no longer serves this file under ${record.version}, so current is unchanged.`
       : current
         ? "It is now current."
         : "Published as an older version; current is unchanged.";

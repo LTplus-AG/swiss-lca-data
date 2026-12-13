@@ -69,9 +69,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   const http = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
 
-  async function get(url: string) {
-    // A stalled download must fail (and reach Slack) before the 60 s function limit.
-    const signal = AbortSignal.timeout(20_000);
+  // A stalled download must fail (and reach Slack) before the 60 s function limit.
+  async function get(url: string, signal = AbortSignal.timeout(20_000)) {
     // Redirects are followed by hand, so each hop is checked before it is requested.
     for (let hops = 0, target = url; ; hops++) {
       if (new URL(target).origin !== KBOB_ORIGIN) throw new Error(`Refusing ${target}: KBOB files must come from ${KBOB_ORIGIN}.`);
@@ -86,19 +85,25 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     }
   }
 
-  async function download(url: string) {
-    const bytes = new Uint8Array(await (await get(url)).arrayBuffer());
+  async function download(url: string, signal?: AbortSignal) {
+    const bytes = new Uint8Array(await (await get(url, signal)).arrayBuffer());
     return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  }
+
+  async function publicationFor(version: string, signal?: AbortSignal) {
+    return (await listPublications(signal)).find((p) => p.version === normalizeVersion(version)) ?? null;
   }
 
   /** The hash of the file KBOB lists under a label right now, or null if it lists none. */
   async function servedSha256(version: string): Promise<string | null> {
-    const publication = (await listPublications()).find((p) => p.version === version);
-    return publication && (await download(publication.url)).sha256;
+    // One deadline for page and file: this runs inside the decision lock.
+    const signal = AbortSignal.timeout(20_000);
+    const publication = await publicationFor(version, signal);
+    return publication && (await download(publication.url, signal)).sha256;
   }
 
-  async function listPublications(): Promise<Publication[]> {
-    const publications = findPublications(await (await get(KBOB_PAGE_URL)).text());
+  async function listPublications(signal?: AbortSignal): Promise<Publication[]> {
+    const publications = findPublications(await (await get(KBOB_PAGE_URL, signal)).text());
     if (publications.length === 0) throw new Error(`No KBOB xlsx links found on ${KBOB_PAGE_URL}. Has the page changed?`);
     return publications;
   }
@@ -279,7 +284,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
     ingestVersion: (version: string) =>
       reportFailure(`ingest ${version}`, async () => {
-        const publication = (await listPublications()).find((p) => p.version === normalizeVersion(version));
+        const publication = await publicationFor(version);
         if (!publication) throw new UnknownVersionError(version);
         return ingest(publication);
       }),
@@ -291,23 +296,22 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * `"unless-older"` (Slack buttons) makes it current only if its label is not
      * older than current's, so a backfill never replaces current. When another
      * record shares the label, it must also be the file KBOB serves now:
-     * `superseded` says it is not, and it is published without becoming current.
+     * `superseded` says KBOB no longer serves it, and it is published without becoming current.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
         const record = { ...found, status: "approved" as const };
-        let makeCurrent = options.current !== false;
-        let superseded = false;
-        if (options.current === "unless-older") {
-          makeCurrent = !state.current || compareVersions(found.version, state.current.version) >= 0;
-          // Ingest order says nothing about which of two files under one label is KBOB's latest:
-          // a slow download finishes last. Ask KBOB.
-          if (makeCurrent && state.versions.some((v) => v.version === found.version && v.id !== found.id)) {
-            superseded = (await servedSha256(found.version)) !== found.sha256;
-            makeCurrent = !superseded;
-          }
-        }
+        const unlessOlder = options.current === "unless-older";
+        const notOlder = !state.current || compareVersions(found.version, state.current.version) >= 0;
+        // Ingest order says nothing about which of two files under one label is KBOB's latest:
+        // a slow download finishes last. Ask KBOB.
+        const superseded =
+          unlessOlder &&
+          notOlder &&
+          state.versions.some((v) => v.version === found.version && v.id !== found.id) &&
+          (await servedSha256(found.version)) !== found.sha256;
+        const makeCurrent = unlessOlder ? notOlder && !superseded : options.current !== false;
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
