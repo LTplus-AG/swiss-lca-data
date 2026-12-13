@@ -197,7 +197,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   /** Approve and reject read state and write under one lock, so decisions never interleave. */
   async function decide<T>(run: () => Promise<T>): Promise<T> {
     const token = await store.tryLock();
-    if (!token) throw new ConflictError("Another KBOB approve or reject is running. Try again.");
+    if (!token) throw new BusyError("Another KBOB approve or reject is running. Try again.");
     try {
       return await run();
     } finally {
@@ -328,4 +328,9 @@ export class UnknownVersionError extends Error {
 /** The request conflicts with the current state (e.g. rejecting the current version). */
 export class ConflictError extends Error {
   name = "ConflictError";
+}
+
+/** Another decision holds the lock. Retrying shortly is safe. */
+export class BusyError extends ConflictError {
+  name = "BusyError";
 }

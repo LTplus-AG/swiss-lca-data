@@ -305,22 +305,22 @@ describe("KBOB update path", () => {
     // Lost reply, double click, or someone approved elsewhere: same answer.
     expect(await decideFromSlack(ctx.pipeline, record.id, true, "bob")).toEqual({
       replace_original: true,
-      text: "KBOB 9.0 is already approved. It is now current.",
+      text: "KBOB 9.0 is already approved. It is current.",
     });
     // Reject on an approved record is a real conflict, not a repeat.
     expect(await decideFromSlack(ctx.pipeline, record.id, false, "bob")).toMatchObject({ replace_original: false });
   });
 
-  it("answers two simultaneous Slack clicks with one decision and one 'already'", async () => {
+  it("answers a click that lands while another decision holds the lock, once that one is done", async () => {
     const { record } = await ctx.pipeline.check();
-    const replies = await Promise.all([
-      decideFromSlack(ctx.pipeline, record.id, false, "ana"),
-      decideFromSlack(ctx.pipeline, record.id, false, "bob"),
-    ]);
-    const texts = replies.map((r) => r.text).sort();
-    expect(ctx.events.filter((e) => e.kind === "rejected")).toHaveLength(1);
-    expect(texts.filter((t) => t === "KBOB 9.0 is already rejected.").length + texts.filter((t) => /Try again/.test(t)).length).toBe(1);
-    expect(texts.some((t) => /^KBOB 9\.0 rejected by (ana|bob)\.$/.test(t))).toBe(true);
+    const store = fileStore(ctx.dir);
+    const held = (await store.tryLock())!; // ana's click is mid-decision
+    const bob = decideFromSlack(ctx.pipeline, record.id, false, "bob", async () => {
+      // While bob waits, ana's reject finishes and releases the lock.
+      await store.putRecord({ ...record, status: "rejected" });
+      await store.unlock(held);
+    });
+    expect(await bob).toEqual({ replace_original: true, text: "KBOB 9.0 is already rejected." });
   });
 
   it("refuses unknown versions", async () => {

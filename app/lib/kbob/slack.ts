@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { safeEqual } from "../auth";
-import type { KbobEvent, KbobPipeline } from "./pipeline";
+import { BusyError, ConflictError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
 
 export const APPROVE_ACTION = "approve_kbob_ingestion";
 export const REJECT_ACTION = "reject_kbob_ingestion";
@@ -112,26 +112,46 @@ export async function replyToSlack(responseUrl: unknown, reply: SlackReply, http
 export type SlackReply = { replace_original: boolean; text: string };
 
 /** What an Approve or Reject click does, as the reply to post back. Only pending records are decided. */
-export async function decideFromSlack(pipeline: KbobPipeline, ref: string, approve: boolean, who: string): Promise<SlackReply> {
+export async function decideFromSlack(
+  pipeline: KbobPipeline,
+  ref: string,
+  approve: boolean,
+  who: string,
+  wait = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+): Promise<SlackReply> {
   try {
-    if (approve) {
-      const { record, current } = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
-      return { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${currentNote(current)}` };
+    // A double click lands while the first holds the lock: wait for it, then the record is decided.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await decide(pipeline, ref, approve, who);
+      } catch (error) {
+        if (!(error instanceof BusyError) || attempt === 10) throw error;
+        await wait(1_000);
+      }
     }
-    const record = await pipeline.reject(ref, { onlyPending: true });
-    return { replace_original: true, text: `KBOB ${record.version} rejected by ${who}.` };
   } catch (error) {
     // A repeated click (lost reply, a double click, or a decision made elsewhere) finds the record
     // already decided. Say so without crediting this clicker.
     const state = await pipeline.getState().catch(() => null);
     const decided = state?.versions.find((v) => v.id === ref);
     if (state && decided?.status === (approve ? "approved" : "rejected")) {
-      const note = approve ? ` ${currentNote(decided.id === state.current?.id)}` : "";
+      const note = approve ? (decided.id === state.current?.id ? " It is current." : " It is not current.") : "";
       return { replace_original: true, text: `KBOB ${decided.version} is already ${decided.status}.${note}` };
     }
-    return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${(error as Error).message}` };
+    // Our own errors explain themselves; anything else (KV, Blob) stays in the server log.
+    const known = error instanceof ConflictError || error instanceof UnknownVersionError;
+    if (!known) console.error("[kbob] Slack decision failed", error);
+    const reason = known ? (error as Error).message : "internal error, see the server log";
+    return { replace_original: false, text: `Could not ${approve ? "approve" : "reject"} KBOB ${ref}: ${reason}` };
   }
 }
 
-const currentNote = (current: boolean) =>
-  current ? "It is now current." : "Published as an older version; current is unchanged.";
+async function decide(pipeline: KbobPipeline, ref: string, approve: boolean, who: string): Promise<SlackReply> {
+  if (approve) {
+    const { record, current } = await pipeline.approve(ref, { onlyPending: true, current: "unless-older" });
+    const note = current ? "It is now current." : "Published as an older version; current is unchanged.";
+    return { replace_original: true, text: `KBOB ${record.version} approved by ${who}. ${note}` };
+  }
+  const record = await pipeline.reject(ref, { onlyPending: true });
+  return { replace_original: true, text: `KBOB ${record.version} rejected by ${who}.` };
+}
