@@ -205,9 +205,9 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
  */
 function declaredVersion(p1: unknown): string {
   // Stricter than the link label on purpose: the number must end the cell or be followed by a space,
-  // optionally after a ")", so "Version 9.0a", "9.0-rc1" or "9..0" fail the import instead of passing as 9.0. One
-  // sentence-ending period ("Version 9.0.") is fine.
-  const match = /\bVersion\s+(\d+(?:\.\d+)*)(?=\.?\)?(?:\s|$))/i.exec(text(p1) ?? "");
+  // optionally around a ")", so "Version 9.0a", "9.0-rc1" or "9..0" fail the import instead of passing as 9.0. One
+  // sentence-ending period ("Version 9.0." or "(Version 9.0).") is fine.
+  const match = /\bVersion\s+(\d+(?:\.\d+)*)(?=\.?\)?\.?(?:\s|$))/i.exec(text(p1) ?? "");
   if (!match) throw new KbobLayoutError('The file declares no version (no "Version x.y" in cell P1).');
   return normalizeVersion(match[1]);
 }

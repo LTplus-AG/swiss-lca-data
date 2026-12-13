@@ -305,8 +305,11 @@ describe("KBOB update path", () => {
 
   it("keeps superseded when an admin publishes the file again without making it current", async () => {
     const { original, replacement } = await approveOriginalThenReplacement();
-    const { record } = await setup({}, ctx.dir).pipeline.approve(original.id, { current: false });
-    expect(record.superseded).toBe(true);
+    const result = await setup({}, ctx.dir).pipeline.approve(original.id, { current: false });
+    expect(result.record.superseded).toBe(true);
+    expect(result.superseded).toBe(true);
+    const state = await setupServing(V9_REUPLOAD).getState();
+    expect(state.versions.find((v) => v.id === replacement.id)?.superseded).toBeUndefined();
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);

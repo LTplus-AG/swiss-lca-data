@@ -313,8 +313,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * older than current's, so a backfill never replaces current. When another
      * record shares the label, it must also be the file KBOB serves now:
      * `superseded` says KBOB no longer serves it, and it is published without becoming current.
-     * Making a record current, by default or a rollback, also makes it its label's file: label
-     * reads keep answering with it after current moves on.
+     * An admin approval that makes a record current (by default, or a rollback) also makes it its
+     * label's file: label reads keep answering with it after current moves on. A `current: false`
+     * approval is a backfill and leaves the label's file as it was.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
