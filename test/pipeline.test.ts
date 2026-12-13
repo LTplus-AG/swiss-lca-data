@@ -374,7 +374,7 @@ describe("KBOB update path", () => {
     const now = setupServing(V9_REUPLOAD);
 
     expect((await decideFromSlack(now, original.id, true, "ana")).text).toBe(
-      "KBOB 9.0 approved by ana. It is now current, but KBOB no longer serves this file under 9.0: approve its replacement.",
+      "KBOB 9.0 approved by ana. It is now current, though KBOB no longer serves this file under 9.0.",
     );
     expect((await now.getState()).current?.id).toBe(original.id);
   });
@@ -399,6 +399,17 @@ describe("KBOB update path", () => {
 
     expect((await decideFromSlack(redesigned, record.id, true, "ana")).text).toMatch(/internal error/);
     expect(logged).toHaveBeenCalledWith("[kbob] Slack decision failed", expect.any(Error));
+  });
+
+  it("makes Slack's first approval current while KBOB is down, without deciding the label", async () => {
+    const { original, replacement } = await ingestReplacementThenOriginal();
+    const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+
+    const result = await down.approve(original.id, { onlyPending: true, current: "unless-older" });
+    expect(result).toMatchObject({ current: true, superseded: false });
+    await down.approve(replacement.id, { current: false });
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(original.sha256); // ingest order, nothing decided
   });
 
   it("reports KBOB being down as KbobUnreachableError from the daily check, and tells Slack", async () => {

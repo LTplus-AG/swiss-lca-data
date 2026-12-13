@@ -325,13 +325,22 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
+        // With nothing current, any approved file beats serving none: KBOB being down leaves the label
+        // undecided (served null), and a file KBOB replaced becomes current but stays superseded.
         const askKbob = unlessOlder && notOlder && sameLabel.length > 0;
-        const served = askKbob && (await servedSha256(found.version)) === found.sha256;
-        const superseded = askKbob && !served;
-        // With nothing current, any approved file beats serving none, but one KBOB replaced stays superseded.
+        const served = askKbob
+          ? await servedSha256(found.version).then(
+              (sha256) => sha256 === found.sha256,
+              (error) => {
+                if (state.current || !(error instanceof KbobUnreachableError)) throw error;
+                return null;
+              },
+            )
+          : false;
+        const superseded = served === false && askKbob;
         const makeCurrent = unlessOlder ? notOlder && (!superseded || !state.current) : options.current !== false;
         // Becoming current makes it its label's file; any other approval keeps what was decided before.
-        const labelsFile = makeCurrent && !superseded;
+        const labelsFile = makeCurrent && !superseded && served !== null;
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : superseded || found.superseded };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
