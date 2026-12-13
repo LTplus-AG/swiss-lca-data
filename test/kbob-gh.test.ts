@@ -10,9 +10,15 @@ import { afterEach, describe, expect, it } from "vitest";
 /** scripts/kbob-gh.sh against a stub API that answers every request with `answer`. */
 async function run(args: string[], answer: object, env: Record<string, string> = {}, apiSuffix = "") {
   const requests: IncomingMessage[] = [];
+  const bodies: string[] = [];
   const server = createServer((req, res) => {
     requests.push(req);
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer));
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      bodies.push(body);
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer));
+    });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   servers.push(server);
@@ -30,7 +36,25 @@ async function run(args: string[], answer: object, env: Record<string, string> =
       ...env,
     },
   }).catch((error) => error as { code: number; stderr: string });
-  return { result, requests, summary: () => readFileSync(summary, "utf8") };
+  return {
+    result,
+    requests,
+    bodies,
+    summary: () => readFileSync(summary, "utf8"),
+    output: () => readFileSync(path.join(dir, "output"), "utf8"),
+  };
+}
+
+/** A `gh` on PATH that logs its arguments and lists `open` as the open approval issues; "fail" makes the listing fail. */
+function fakeGh(open: number[] | "fail" = []) {
+  const list = open === "fail" ? "exit 1" : open.length ? `printf '%s\\n' ${open.join(" ")}` : "true";
+  const bin = mkdtempSync(path.join(tmpdir(), "kbob-gh-bin-"));
+  writeFileSync(
+    path.join(bin, "gh"),
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[[ "$1 $2" == "issue list" ]] && { ${list}; exit; }\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  return { PATH: `${bin}:${process.env.PATH}`, calls: () => readFileSync(path.join(bin, "calls"), "utf8") };
 }
 
 const servers: ReturnType<typeof createServer>[] = [];
@@ -99,5 +123,72 @@ describe("kbob-gh.sh approve", () => {
     expect(result).toMatchObject({ code: 2 });
     expect((result as { stderr: string }).stderr).toBe(`::error::Not a KBOB record id: '${pending.id}%0A::warning::injected'\n`);
     expect(requests).toEqual([]);
+  });
+});
+
+describe("kbob-gh.sh baseline", () => {
+  it("writes the check's baseline to the job outputs", async () => {
+    const { output } = await run(["check"], { status: "awaiting-approval", record: pending, warnings: [], baseline: "8.02-c79dcfb24bd2" });
+    expect(output()).toContain("baseline=8.02-c79dcfb24bd2\n");
+  });
+
+  it("sends BASELINE as expectCurrent, an empty one as null, and nothing when unset", async () => {
+    const answer = { record: { ...pending, status: "approved" }, current: false, superseded: false, replaced: false };
+    const sent = async (env: Record<string, string>) => JSON.parse((await run(["approve", pending.id], answer, env)).bodies[0]);
+    expect(await sent({ BASELINE: "8.02-c79dcfb24bd2" })).toMatchObject({ expectCurrent: "8.02-c79dcfb24bd2" });
+    expect(await sent({ BASELINE: "" })).toMatchObject({ expectCurrent: null });
+    expect(await sent({})).not.toHaveProperty("expectCurrent");
+  });
+
+  it("refuses a BASELINE that is not a record id", async () => {
+    const { result, requests } = await run(["approve", pending.id], {}, { BASELINE: "x\n::warning::y" });
+    expect(result).toMatchObject({ code: 2 });
+    expect(requests).toEqual([]);
+  });
+});
+
+describe("kbob-gh.sh approval issue", () => {
+  const github = { GITHUB_REPOSITORY: "LTplus-AG/swiss-lca-data", GITHUB_RUN_ID: "42", NOTIFY: "@louistrue" };
+
+  it("opens an issue that mentions the reviewers and links the run", async () => {
+    const gh = fakeGh();
+    await run(["notify", pending.id], {}, { ...github, PATH: gh.PATH });
+    const create = gh.calls().split("\n").find((c) => c.startsWith("issue create"))!;
+    expect(create).toContain(`--title KBOB ${pending.id} waits for approval`);
+    expect(create).toContain("@louistrue KBOB record");
+    expect(create).toContain("https://github.com/LTplus-AG/swiss-lca-data/actions/runs/42");
+  });
+
+  it("comments on the open issue instead of opening another", async () => {
+    const gh = fakeGh([7]);
+    await run(["notify", pending.id], {}, { ...github, PATH: gh.PATH });
+    expect(gh.calls()).toMatch(/^issue comment 7 --body Still waiting\. @louistrue/m);
+    expect(gh.calls()).not.toContain("issue create");
+  });
+
+  it("closes the issue once the record is decided", async () => {
+    const gh = fakeGh([7]);
+    await run(["settle", pending.id, "approved"], {}, { PATH: gh.PATH });
+    expect(gh.calls()).toContain(`issue close 7 --comment KBOB record \`${pending.id}\` was approved.`);
+  });
+
+  it("opens nothing when the issue lookup fails", async () => {
+    const gh = fakeGh("fail");
+    const { result } = await run(["notify", pending.id], {}, { ...github, PATH: gh.PATH });
+    expect(result).toMatchObject({ code: 1 });
+    expect(gh.calls()).not.toContain("issue create");
+  });
+
+  it("closes every open issue for the record", async () => {
+    const gh = fakeGh([7, 8]);
+    await run(["settle", pending.id, "rejected"], {}, { PATH: gh.PATH });
+    expect(gh.calls()).toMatch(/^issue close 7 /m);
+    expect(gh.calls()).toMatch(/^issue close 8 /m);
+  });
+
+  it("refuses a NOTIFY that is not a list of mentions", async () => {
+    const gh = fakeGh();
+    const { result } = await run(["notify", pending.id], {}, { ...github, NOTIFY: "@x [click](https://evil.example)", PATH: gh.PATH });
+    expect(result).toMatchObject({ code: 2 });
   });
 });

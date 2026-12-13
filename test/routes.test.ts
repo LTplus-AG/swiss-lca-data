@@ -87,6 +87,43 @@ describe("legacy read routes kept for existing consumers", () => {
   });
 });
 
+describe("follow-ups", () => {
+  it("accepts a lowercase bearer scheme", async () => {
+    const route = await import("@/api/kbob/approve-version/route");
+    expect((await post(route, "{}", { authorization: "bearer adminkey" })).status).toBe(400); // past the key check
+  });
+
+  it("matches a group name as Next decoded it, without decoding it again", async () => {
+    const route = await import("@/api/kbob/materials/group/[group]/route");
+    const call = async (group: string) =>
+      (await route.GET(new Request("https://www.lcadata.ch/api/x"), { params: Promise.resolve({ group }) })).json();
+    expect((await call("Holz und Holzwerkstoffe")).count).toBe(38);
+    expect((await call("Holz%20und%20Holzwerkstoffe")).count).toBe(0);
+  });
+
+  it("names a pending file by its URL path, without the query", async () => {
+    const { fileStore } = await import("@/lib/kbob");
+    const store = fileStore(storeDir);
+    const [approved] = (await store.snapshot()).records;
+    await store.addRecord({ ...approved, id: "9.1-000000000000", version: "9.1", status: "pending", sourceUrl: "https://www.kbob.admin.ch/dam/V9.1.xlsx?download=1" });
+    try {
+      const { body } = await get(await import("@/api/kbob/versions/route"));
+      expect(body.pendingVersion).toMatchObject({ filename: "V9.1.xlsx", url: "https://www.kbob.admin.ch/dam/V9.1.xlsx?download=1" });
+    } finally {
+      await store.putRecord({ ...approved, id: "9.1-000000000000", version: "9.1", status: "rejected" });
+    }
+  });
+
+  it("passes expectCurrent through and checks its type", async () => {
+    const route = await import("@/api/kbob/approve-version/route");
+    const admin = { authorization: "Bearer adminkey" };
+    expect((await post(route, JSON.stringify({ action: "approve", version: "9.0", expectCurrent: 5 }), admin)).status).toBe(400);
+    const res = await post(route, JSON.stringify({ action: "approve", version: "9.0", expectCurrent: "8.0-000000000000" }), admin);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/not 8.0-000000000000 as when .* was reviewed/);
+  });
+});
+
 describe("errorResponse", () => {
   it("answers 502 when KBOB is unreachable, 409 for a conflict", async () => {
     const { errorResponse } = await import("@/api/kbob/lib/respond");

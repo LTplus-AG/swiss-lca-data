@@ -31,6 +31,8 @@ export type CheckResult = {
   warnings: string[];
   /** For a pending record, when a version is current to compare against. */
   changes?: DatasetChanges;
+  /** The current record id when this result was made: what a reviewer compares against. */
+  baseline: string | null;
 };
 
 export type KbobState = { current: VersionRecord | null; versions: VersionRecord[] };
@@ -155,7 +157,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   }
 
   function knownResult(state: KbobState, known: VersionRecord): CheckResult {
-    return { status: known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status], record: known, warnings: [] };
+    return { status: known.id === state.current?.id ? "up-to-date" : STATUS_WHEN_KNOWN[known.status], record: known, warnings: [], baseline: state.current?.id ?? null };
   }
 
   /** Download, then parse, validate and store as pending, unless this exact file is known. */
@@ -216,7 +218,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const replacesSameLabel = latest.versions.some((v) => v.version === record.version && v.id !== record.id);
     await notify({ kind: "pending", record, warnings, previous: latest.current, replacesSameLabel });
     const before = latest.current && (await load(latest.current));
-    return { status: replacesSameLabel ? "source-changed" : "new-version", record, ...review(latest.current, before, materials, warnings) };
+    return {
+      status: replacesSameLabel ? "source-changed" : "new-version",
+      record,
+      baseline: latest.current?.id ?? null,
+      ...review(latest.current, before, materials, warnings),
+    };
   }
 
   /** A known record. A pending one reloads its warnings and changes, so every approve run shows them. */
@@ -367,9 +374,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      *   To move a held label without asking KBOB, make the right file current, then current again
      *   what should be current.
      * `onlyPending` refuses anything not waiting for approval.
+     * `expectCurrent` (a check's `baseline`) refuses when current has changed since the review.
      */
-    approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
+    approve: (
+      ref: string,
+      options: { current?: boolean | "unless-older"; onlyPending?: boolean; expectCurrent?: string | null } = {},
+    ) =>
       decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
+        const now = state.current?.id ?? null;
+        if (options.expectCurrent !== undefined && options.expectCurrent !== now) {
+          throw new ConflictError(`Current is ${now ?? "nothing"} now, not ${options.expectCurrent ?? "nothing"} as when ${found.id} was reviewed. Run the check again.`);
+        }
         const unlessOlder = options.current === "unless-older";
         const notOlder = !state.current || compareVersions(found.version, state.current.version) >= 0;
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
@@ -390,16 +405,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // the current record keeps what it had.
         const labelsFile = served !== null ? !replaced : (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
-        // One write in KV (MULTI): a failure leaves the record pending, so the job can be re-run.
-        // fileStore writes record then pointer; see its putRecord.
-        await store.putRecord(record, makeCurrent);
-        // The other approved files under its label are its past. A failed mark only costs label
-        // order, not the approval that already happened.
-        if (labelsFile) {
-          for (const old of holders) {
-            await store.putRecord({ ...old, superseded: true }).catch((error) => console.error(`[kbob] could not mark ${old.id} superseded`, error));
-          }
-        }
+        // The other approved files under its label are its past. One write in KV (MULTI) with the
+        // approval: a failure leaves the record pending, so the job can be re-run. fileStore writes
+        // them one by one; see its putRecord.
+        await store.putRecord(record, makeCurrent, labelsFile ? holders.map((old) => ({ ...old, superseded: true as const })) : []);
         const current = makeCurrent || wasCurrent;
         await notify({ kind: "approved", record, previous: state.current, current });
         // `replaced`: KBOB said it serves another file ("unless-older" only; an admin approve never asks).

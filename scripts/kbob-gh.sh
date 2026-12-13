@@ -4,9 +4,14 @@
 #   KBOB_API=http://localhost:3000 CRON_SECRET=... scripts/kbob-gh.sh check
 #   KBOB_API=http://localhost:3000 ADMIN_KEY=...   scripts/kbob-gh.sh approve 9.0-9ae2dfecbbc1
 #   KBOB_API=http://localhost:3000 ADMIN_KEY=...   scripts/kbob-gh.sh reject  9.0-9ae2dfecbbc1
+#   GH_TOKEN=... NOTIFY=@louistrue                 scripts/kbob-gh.sh notify  9.0-9ae2dfecbbc1
+#   GH_TOKEN=...                                   scripts/kbob-gh.sh settle  9.0-9ae2dfecbbc1 approved
 #
-# `check` writes `status`, `record` and `needs_approval` to $GITHUB_OUTPUT (stdout locally) and a summary for the
-# reviewer to $GITHUB_STEP_SUMMARY (stderr locally). Needs curl and jq.
+# `check` writes `status`, `record`, `baseline` and `needs_approval` to $GITHUB_OUTPUT (stdout locally) and a
+# summary for the reviewer to $GITHUB_STEP_SUMMARY (stderr locally). `approve` sends $BASELINE, when set, so
+# the API refuses if current changed since the check ("" means nothing was current).
+# `notify` opens (or comments on) an issue that mentions $NOTIFY, so reviewers get an email even for runs
+# GitHub counts as their own; `settle` closes it. Needs curl and jq; notify and settle need gh.
 set -euo pipefail
 
 api="${KBOB_API:-https://www.lcadata.ch}"
@@ -38,17 +43,28 @@ call() {
   fi
 }
 
+# issue_for RECORD: the numbers of the open approval issues for RECORD, one per line. Lists issues
+# rather than searching them: the search index lags, and a lagging miss would open a duplicate.
+issue_for() {
+  gh issue list --state open --limit 200 --json number,title \
+    --jq ".[] | select(.title == \"KBOB $1 waits for approval\") | .number"
+}
+
 # A record id names one stored file, e.g. 9.0-9ae2dfecbbc1. Anything else is refused before it is sent.
 record_id() {
   [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)*-[0-9a-f]{12}$ ]] || { error "Not a KBOB record id: '${1:-}'"; exit 2; }
   echo "$1"
 }
 
-# decide ACTION RECORD: approve or reject one pending record. A refusal (busy, KBOB down) fails the
-# job with the API's message; re-run it from GitHub.
+# decide ACTION RECORD: approve or reject one pending record. A refusal (busy, KBOB down, current
+# changed since the check) fails the job with the API's message; re-run it from GitHub.
 decide() {
   local body res
   body=$(jq -nc --arg a "$1" --arg v "$2" '{action: $a, version: $v, onlyPending: true} + (if $a == "approve" then {current: "unless-older"} else {} end)')
+  if [[ $1 == approve && -n ${BASELINE+set} ]]; then
+    [[ -z $BASELINE ]] || record_id "$BASELINE" >/dev/null
+    body=$(jq -c --arg b "$BASELINE" '. + {expectCurrent: (if $b == "" then null else $b end)}' <<<"$body")
+  fi
   res=$(call POST /api/kbob/approve-version "${ADMIN_KEY:?ADMIN_KEY is not set}" "$body") || { echo "$res" >&2; return 1; }
   echo "$res"
 }
@@ -58,8 +74,9 @@ case "${1:-}" in
     res=$(call GET /api/cron/kbob "${CRON_SECRET:?CRON_SECRET is not set}") || { echo "$res" >&2; exit 1; }
     status=$(jq -r .status <<<"$res")
     record=$(jq -r .record.id <<<"$res")
+    baseline=$(jq -r '.baseline // ""' <<<"$res")
     needs_approval=$(jq -r '.record.status == "pending"' <<<"$res")
-    { echo "status=$status"; echo "record=$record"; echo "needs_approval=$needs_approval"; } >>"$output"
+    { echo "status=$status"; echo "record=$record"; echo "baseline=$baseline"; echo "needs_approval=$needs_approval"; } >>"$output"
     # KBOB's text (warnings, material names, the file URL) is untrusted. Text goes in a one-line, capped
     # code span, where GFM renders no links, autolinks, images, HTML, math or callouts.
     jq -r --arg api "$api" '
@@ -108,8 +125,27 @@ case "${1:-}" in
     res=$(decide reject "$id")
     jq -r '"## Rejected `\(.record.id)`\n\nIt will not be proposed again."' <<<"$res" >>"$summary"
     ;;
+  notify)
+    id=$(record_id "${2:-}")
+    [[ ${NOTIFY:-} =~ ^@[A-Za-z0-9-]+(/[A-Za-z0-9._-]+)?(\ @[A-Za-z0-9-]+(/[A-Za-z0-9._-]+)?)*$ ]] || { error "NOTIFY must be @user or @org/team names: '${NOTIFY:-}'"; exit 2; }
+    run="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}"
+    body="$NOTIFY KBOB record \`$id\` waits for approval. To publish it, approve the **approve** job in [this run]($run); its summary shows what changes. To drop it for good, run the workflow with \`reject\` set to \`$id\`."
+    open=$(issue_for "$id") # a failed lookup stops here rather than opening a duplicate
+    if [[ -n $open ]]; then
+      gh issue comment "${open%%$'\n'*}" --body "Still waiting. $body" >/dev/null
+    else
+      gh issue create --title "KBOB $id waits for approval" --body "$body" >/dev/null
+    fi
+    ;;
+  settle)
+    id=$(record_id "${2:-}")
+    [[ ${3:-} == approved || ${3:-} == rejected ]] || { error "settle needs approved or rejected"; exit 2; }
+    for n in $(issue_for "$id"); do
+      gh issue close "$n" --comment "KBOB record \`$id\` was $3." >/dev/null
+    done
+    ;;
   *)
-    echo "Usage: $0 check | approve <record id> | reject <record id>" >&2
+    echo "Usage: $0 check | approve <record id> | reject <record id> | notify <record id> | settle <record id> approved|rejected" >&2
     exit 2
     ;;
 esac

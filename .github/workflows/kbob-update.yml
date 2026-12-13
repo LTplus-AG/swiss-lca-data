@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  issues: write # the approval issue (scripts/kbob-gh.sh notify/settle)
 
 env:
   KBOB_API: ${{ vars.KBOB_API_URL || 'https://www.lcadata.ch' }}
@@ -30,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       record: ${{ steps.check.outputs.record }}
+      baseline: ${{ steps.check.outputs.baseline }}
       needs_approval: ${{ steps.check.outputs.needs_approval }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -37,6 +39,16 @@ jobs:
         run: scripts/kbob-gh.sh check
         env:
           CRON_SECRET: ${{ secrets.KBOB_CRON_SECRET }}
+      # GitHub sends no review email for runs it counts as the reviewer's own (dispatch, or a schedule
+      # they last edited). An issue from github-actions that mentions them does. Never a reason
+      # to block the approval, so a failure here only warns.
+      - continue-on-error: true
+        if: ${{ steps.check.outputs.needs_approval == 'true' }}
+        run: scripts/kbob-gh.sh notify "$RECORD"
+        env:
+          RECORD: ${{ steps.check.outputs.record }}
+          NOTIFY: ${{ vars.KBOB_NOTIFY || '@louistrue' }}
+          GH_TOKEN: ${{ github.token }}
 
   approve:
     needs: check
@@ -52,7 +64,13 @@ jobs:
       - run: scripts/kbob-gh.sh approve "$RECORD"
         env:
           RECORD: ${{ needs.check.outputs.record }}
+          BASELINE: ${{ needs.check.outputs.baseline }}
           ADMIN_KEY: ${{ secrets.KBOB_ADMIN_KEY }}
+      - continue-on-error: true # the decision is made; a stale issue is not worth a red run
+        run: scripts/kbob-gh.sh settle "$RECORD" approved
+        env:
+          RECORD: ${{ needs.check.outputs.record }}
+          GH_TOKEN: ${{ github.token }}
 
   reject:
     if: ${{ inputs.reject }}
@@ -65,3 +83,8 @@ jobs:
         env:
           RECORD: ${{ inputs.reject }}
           ADMIN_KEY: ${{ secrets.KBOB_ADMIN_KEY }}
+      - continue-on-error: true # the decision is made; a stale issue is not worth a red run
+        run: scripts/kbob-gh.sh settle "$RECORD" rejected
+        env:
+          RECORD: ${{ inputs.reject }}
+          GH_TOKEN: ${{ github.token }}

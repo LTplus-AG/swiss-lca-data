@@ -12,7 +12,9 @@ export function safeEqual(a: string, b: string): boolean {
 
 function bearer(request: Request) {
   const header = request.headers.get("authorization") ?? "";
-  return header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+  // RFC 9110: the scheme name is case-insensitive.
+  const match = /^bearer\s+(.+)$/i.exec(header);
+  return match ? match[1].trim() : null;
 }
 
 /** The ADMIN_API_KEYS key a request presents (`Authorization: Bearer` or `x-api-key`), or null. */

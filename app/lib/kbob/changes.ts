@@ -6,7 +6,7 @@ export type DatasetChanges = {
   against: string;
   added: number;
   removed: number;
-  /** Materials whose name, unit, density or indicator values differ. */
+  /** Materials whose name, unit, density (value or unit) or indicator values differ. */
   changed: number;
   /** Up to MAX_EXAMPLES lines such as "01.002 Beton: GWP 0.1 -> 0.12". */
   examples: string[];
@@ -38,5 +38,5 @@ export function compareMaterials(against: string, before: KbobMaterial[], after:
 }
 
 function fingerprint(m: KbobMaterial) {
-  return JSON.stringify([m.name, m.unit, m.density.raw, m.modules, m.totals, m.biogenicCarbon]);
+  return JSON.stringify([m.name, m.unit, m.density, m.modules, m.totals, m.biogenicCarbon]);
 }

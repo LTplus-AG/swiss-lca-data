@@ -101,6 +101,16 @@ describe.each([
     expect(await store.snapshot()).toEqual({ records: [record("9.0-a", { status: "approved" })], currentId: "9.0-a" });
   });
 
+  it("writes the alongside records with the record", async () => {
+    await store.addRecord(record("9.0-a", { status: "approved" }));
+    await store.addRecord(record("9.0-b"));
+    await store.putRecord(record("9.0-b", { status: "approved" }), true, [record("9.0-a", { status: "approved", superseded: true })]);
+    const { records, currentId } = await store.snapshot();
+    expect(currentId).toBe("9.0-b");
+    expect(records.find((r) => r.id === "9.0-a")).toMatchObject({ superseded: true });
+    expect(records.find((r) => r.id === "9.0-b")).toMatchObject({ status: "approved" });
+  });
+
   it("stores each dataset under its own URL and reads both files back", async () => {
     const first = await store.putDataset(dataset, legacy);
     const second = await store.putDataset(dataset, legacy);

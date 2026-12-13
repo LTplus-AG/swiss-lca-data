@@ -563,6 +563,44 @@ describe("KBOB update path", () => {
     expect(offered.warnings).toEqual([`Could not reload ${record.id}; its warnings and changes are missing here.`]);
   });
 
+  it("marks the label's old file superseded in the same write as the approval", async () => {
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
+    await now.approve(replacement.id);
+    const store = fileStore(ctx.dir);
+    const failing = createKbobPipeline({
+      store: {
+        ...store,
+        putRecord: async (record, makeCurrent, alongside = []) => {
+          if ([record, ...alongside].some((r) => r.id === replacement.id)) throw new Error("KV down");
+          return store.putRecord(record, makeCurrent, alongside);
+        },
+      },
+      fetch: fakeFetch(),
+      notify: async () => {},
+    });
+
+    await expect(failing.approve(original.id)).rejects.toThrow("KV down");
+    const state = await now.getState();
+    expect(state.versions.find((v) => v.id === original.id)?.status).toBe("pending");
+    expect(state.current?.id).toBe(replacement.id);
+  });
+
+  it("names the current record a check was made against", async () => {
+    expect((await ctx.pipeline.check()).baseline).toBeNull();
+    const { record: current } = await ctx.pipeline.approve("9.0");
+    expect((await setupServing(V9_REUPLOAD).check()).baseline).toBe(current.id);
+  });
+
+  it("refuses an approval when current changed since the check", async () => {
+    const { record: first } = await ctx.pipeline.check();
+    const later = setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
+    const { record: backfill } = await later.ingestVersion("8.02");
+    await later.approve(first.id); // an admin moves current after the review
+    await expect(later.approve(backfill.id, { ...job, expectCurrent: null })).rejects.toThrow(/Current is 9.0-\w+ now, not nothing/);
+    expect((await later.getState()).versions.find((v) => v.id === backfill.id)?.status).toBe("pending");
+    expect((await later.approve(backfill.id, { ...job, expectCurrent: first.id })).record.status).toBe("approved");
+  });
+
   it("reloads the warnings of a pending record another check stored first", async () => {
     const store = fileStore(ctx.dir);
     const lost = createKbobPipeline({
