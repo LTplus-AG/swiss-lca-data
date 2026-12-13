@@ -8,6 +8,9 @@ import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
 
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
+/** KBOB's replacement of the 8.02 file: same label, other bytes. */
+const V802_REUPLOAD = Uint8Array.from(V9_AS_802);
+V802_REUPLOAD[V802_REUPLOAD.length - 10] ^= 0xff;
 
 const pendingVersions = async (p: ReturnType<typeof setup>["pipeline"]) =>
   (await p.getState()).versions.filter((v) => v.status === "pending").map((v) => v.version);
@@ -329,10 +332,46 @@ describe("KBOB update path", () => {
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
   });
 
-  it("does not let a stale file Slack makes current, with nothing current before, take its label", async () => {
+  it("does not let Slack make a replaced file current over an approved file KBOB serves", async () => {
     const { now, original, replacement } = await ingestReplacementThenOriginal();
     await now.approve(replacement.id, { current: false });
-    expect((await now.approve(original.id, { onlyPending: true, current: "unless-older" })).current).toBe(true);
+    expect(await now.approve(original.id, { onlyPending: true, current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect((await now.getState()).current).toBeNull();
+
+    const other = await moveCurrentTo802();
+    expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
+  });
+
+  describe("under a newer current label", () => {
+    /** 9.0 current; KBOB replaced 8.02: replacement ingested at 09:00, a delayed original at 09:05. */
+    const ingest802Pair = async () => {
+      await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+      const { record: replacement } = await setup({ [V802_URL]: V802_REUPLOAD }, ctx.dir).pipeline.ingestVersion("8.02");
+      const { record: original } = await setup({ [V802_URL]: V9_AS_802 }, ctx.dir, "2026-12-13T09:05:00Z").pipeline.ingestVersion("8.02");
+      return { now: setup({ [V802_URL]: V802_REUPLOAD }, ctx.dir).pipeline, original, replacement };
+    };
+    const slack = { onlyPending: true, current: "unless-older" } as const;
+
+    it("keeps KBOB's 8.02 when Slack approves the replacement, then the delayed original", async () => {
+      const { now, original, replacement } = await ingest802Pair();
+      await now.approve(replacement.id, slack);
+      expect(await now.approve(original.id, slack)).toMatchObject({ current: false, superseded: true });
+      expect((await now.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
+    });
+
+    it("keeps KBOB's 8.02 when Slack approves the original, then the replacement", async () => {
+      const { now, original, replacement } = await ingest802Pair();
+      await now.approve(original.id, slack);
+      await now.approve(replacement.id, slack);
+      expect((await now.getDataset("8.02"))!.source.sha256).toBe(replacement.sha256);
+      expect((await now.getState()).current?.version).toBe("9.0");
+    });
+  });
+
+  it("does not let an admin backfill take the label from an approved file", async () => {
+    const { now, original, replacement } = await ingestReplacementThenOriginal();
+    await now.approve(replacement.id);
+    expect((await now.approve(original.id, { current: false })).superseded).toBe(true);
 
     const other = await moveCurrentTo802();
     expect((await other.getDataset("9.0"))!.source.sha256).toBe(replacement.sha256);
@@ -668,14 +707,13 @@ describe("KBOB downloads", () => {
   });
 
   it("refuses a KBOB URL with credentials in it, without repeating them", async () => {
-    const withCredentials = "https://user:hunter2@www.kbob.admin.ch/V9.0.xlsx";
-    const cases: Record<string, string | (() => Response)>[] = [{ [KBOB_PAGE_URL]: listing(withCredentials) }, { [V9_URL]: redirectTo(withCredentials) }];
-    for (const files of cases) {
+    for (const withCredentials of ["https://user:hunter2@www.kbob.admin.ch/V9.0.xlsx", "https://user@www.kbob.admin.ch/V9.0.xlsx", "https://:hunter2@www.kbob.admin.ch/V9.0.xlsx"])
+    for (const files of [{ [KBOB_PAGE_URL]: listing(withCredentials) }, { [V9_URL]: redirectTo(withCredentials) }] as Record<string, string | (() => Response)>[]) {
       const ctx = setup({ ...files, [withCredentials]: V9 });
       const error = await ctx.pipeline.check().catch((e) => e);
       expect(error.message).toMatch(/^Refusing https:\/\/www\.kbob\.admin\.ch\/V9\.0\.xlsx: /);
       expect(error).not.toBeInstanceOf(KbobUnreachableError);
-      expect(JSON.stringify(ctx.events)).not.toMatch(/hunter2|user:/);
+      expect(JSON.stringify(ctx.events)).not.toMatch(/hunter2|user[:@]/);
       expect(ctx.requested).not.toContain(withCredentials);
     }
   });

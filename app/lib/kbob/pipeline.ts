@@ -310,12 +310,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * the rollback path too. `current: false` publishes an old version
      * (backfill) without changing what consumers get by default.
      * `"unless-older"` (Slack buttons) makes it current only if its label is not
-     * older than current's, so a backfill never replaces current. When another
-     * record shares the label, it must also be the file KBOB serves now:
-     * `superseded` says KBOB no longer serves it; it becomes current only if nothing is.
-     * An approval that makes a record current (by default, a rollback, or Slack), unless superseded,
-     * also makes it its label's file: label reads keep answering with it after current moves on.
-     * Any other approval leaves the label's file as it was.
+     * older than current's, so a backfill never replaces current.
+     *
+     * Which file answers for a label (label reads, after current moves on):
+     * - Slack, when another record shares the label, asks KBOB. The file KBOB serves takes the label
+     *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
+     *   becomes current only if nothing is current and no sibling KBOB serves is approved.
+     * - An admin approve never asks KBOB. Making a record current takes its label. `current: false`
+     *   takes the label only if no other approved file holds it; otherwise the record is `superseded`.
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
@@ -325,15 +327,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const sameLabel = state.versions.filter((v) => v.version === found.version && v.id !== found.id);
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
-        // Slack waits for KBOB when the label is shared and not older; an admin approve never asks.
-        const askKbob = unlessOlder && notOlder && sameLabel.length > 0;
-        const served = !askKbob || (await servedSha256(found.version)) === found.sha256;
-        const superseded = !served;
-        // With nothing current, any approved file beats serving none, but one KBOB replaced stays superseded.
-        const makeCurrent = unlessOlder ? notOlder && (!superseded || !state.current) : options.current !== false;
-        // Becoming current makes it its label's file; any other approval keeps what was decided before.
-        const labelsFile = makeCurrent && served;
-        const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : superseded || found.superseded };
+        // Slack waits for KBOB when the label is shared; an admin approve never asks.
+        const askKbob = unlessOlder && sameLabel.length > 0;
+        const replaced = askKbob && (await servedSha256(found.version)) !== found.sha256;
+        const labelHeld = sameLabel.some((v) => v.status === "approved" && !v.superseded);
+        // With nothing current, any approved file beats serving none, unless a file KBOB serves is approved.
+        const makeCurrent = unlessOlder ? notOlder && (!replaced || (!state.current && !labelHeld)) : options.current !== false;
+        const labelsFile = askKbob ? !replaced : makeCurrent || !labelHeld;
+        const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // One write in KV (MULTI): a failure leaves the record pending, so the button can retry.
         // fileStore writes record then pointer; see its putRecord.
         await store.putRecord(record, makeCurrent);
