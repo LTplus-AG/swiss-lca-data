@@ -125,6 +125,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     const ingestedAt = now().toISOString();
     const dataset: KbobDataset = {
       schemaVersion: SCHEMA_VERSION,
+      id,
       source: {
         publisher: "KBOB / ecobau / IPB",
         title: publication.title,

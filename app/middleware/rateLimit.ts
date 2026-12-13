@@ -6,15 +6,8 @@ const rateLimit = new Map<string, { count: number; resetTime: number }>();
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_REQUESTS = 100; // Limit each IP/API key to 100 requests per window
 
-export function rateLimiter(req: Request) {
-  // Get identifier (IP address or API key)
-  const apiKey = req.headers.get("x-api-key");
-  const authHeader = req.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null;
-  
-  // Use API key as identifier if available, otherwise use IP
-  const identifier = apiKey || bearerToken || req.headers.get("x-forwarded-for") || 'unknown';
-  
+/** `identifier` is a validated API key or the client IP, never an unchecked header. */
+export function rateLimiter(req: Request, identifier: string) {
   const now = Date.now();
   const windowStart = now - WINDOW_MS;
   

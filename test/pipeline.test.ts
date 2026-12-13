@@ -94,6 +94,16 @@ describe("KBOB update path", () => {
     expect(broken.events.map((e) => e.kind)).toEqual(["pending", "failed"]);
   });
 
+  it("serves a v1 dataset that names its own record id, by label, id or current", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id);
+    for (const ref of ["current", "9.0", record.id]) {
+      const dataset = (await ctx.pipeline.getDataset(ref))!;
+      expect(dataset).toMatchObject({ schemaVersion: 1, id: record.id, source: { version: "9.0", sha256: record.sha256 } });
+      expect(dataset.materials).toHaveLength(352);
+    }
+  });
+
   it("does not propose a rejected release again", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.reject("9.0");

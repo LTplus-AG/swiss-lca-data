@@ -66,6 +66,8 @@ export type KbobSource = {
 
 export type KbobDataset = {
   schemaVersion: typeof SCHEMA_VERSION;
+  /** `<version>-<first 12 hex of sha256>`. Names this exact file; the content behind an id never changes. */
+  id: string;
   source: KbobSource;
   ingestedAt: string;
   indicators: Record<IndicatorKey, IndicatorInfo>;

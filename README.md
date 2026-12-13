@@ -32,7 +32,8 @@ BLOB_READ_WRITE_TOKEN=...
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=...
 CLERK_SECRET_KEY=...
 
-# Read keys for /api/kbob/* (comma-separated)
+# Keys for non-GET calls and a separate rate-limit bucket (comma-separated).
+# GET reads are public and need no key.
 API_KEYS=key1,key2
 # Admin keys for ingest/approve/check (comma-separated). Never reuse a read key.
 ADMIN_API_KEYS=admin1
@@ -84,6 +85,10 @@ Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTIN
 ## Data Source
 
 This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegenschaftsorgane der öffentlichen Bauherren). The data is not created or verified by us. For more information, visit [KBOB: Ökobilanzdaten im Baubereich](https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich).
+
+## Public API
+
+KBOB data is public: every `GET` under `/api/` works without a key, with open CORS. New integrations should use the versioned contract in [docs/kbob-dataset-v1.md](docs/kbob-dataset-v1.md) (`/api/v1/kbob/versions`, `/api/v1/kbob/materials`, `/api/v1/kbob/datasets/<id>.json`). The flat `/api/kbob/*` routes stay for existing consumers. Requests are limited to 100 per 15 minutes per IP, or per valid key.
 
 ## KBOB Data Ingestion
 

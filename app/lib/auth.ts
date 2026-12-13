@@ -15,9 +15,14 @@ function bearer(request: Request) {
   return header.startsWith("Bearer ") ? header.slice(7).trim() : null;
 }
 
+/** The keys a request presents, as `Authorization: Bearer <key>` or `x-api-key`. */
+export function presentedKeys(request: Request): string[] {
+  return [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
+}
+
 function matchesAny(request: Request, envList: string | undefined): boolean {
   const keys = (envList ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  const given = [bearer(request), request.headers.get("x-api-key")?.trim()].filter((k): k is string => Boolean(k));
+  const given = presentedKeys(request);
   return given.some((g) => keys.some((k) => safeEqual(g, k)));
 }
 
