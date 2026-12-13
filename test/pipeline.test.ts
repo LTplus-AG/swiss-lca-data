@@ -87,6 +87,13 @@ describe("KBOB update path", () => {
     expect(events.filter((e) => e.kind === "pending").map((e) => e.kind === "pending" && e.record.id)).toEqual([record.id, record.id]);
   });
 
+  it("still reminds about pending records when the newest file is broken", async () => {
+    await ctx.pipeline.check(); // 9.0 pending
+    const broken = setup({ [V9_URL]: "<html>not an xlsx</html>" }, ctx.dir);
+    await expect(broken.pipeline.check()).rejects.toThrow();
+    expect(broken.events.map((e) => e.kind)).toEqual(["pending", "failed"]);
+  });
+
   it("does not propose a rejected release again", async () => {
     await ctx.pipeline.check();
     await ctx.pipeline.reject("9.0");

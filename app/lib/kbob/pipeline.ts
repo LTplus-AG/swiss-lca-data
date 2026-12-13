@@ -69,7 +69,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   const pageUrl = deps.pageUrl ?? KBOB_PAGE_URL;
 
   async function get(url: string) {
-    const res = await http(url, { headers: { "User-Agent": USER_AGENT } });
+    // A stalled download must fail (and reach Slack) before the 60 s function limit.
+    const res = await http(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`GET ${url} returned ${res.status}`);
     return res;
   }
@@ -213,15 +214,19 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     /** Daily cron: store the newest KBOB file as pending, unless it is already known. */
     check: () =>
       reportFailure("check", async () => {
-        const result = await ingest((await listPublications())[0]);
-        // Remind about everything else still pending, so a lost Slack message cannot leave a
-        // release waiting unseen. A record this check just stored was announced already.
-        const announced = result.status === "new-version" || result.status === "source-changed" ? result.record.id : null;
-        const state = await getState();
-        for (const record of state.versions.filter((v) => v.status === "pending" && v.id !== announced)) {
-          await notifyPending(state, record, [], true);
+        let announced: string | null = null;
+        try {
+          const result = await ingest((await listPublications())[0]);
+          if (result.status === "new-version" || result.status === "source-changed") announced = result.record.id;
+          return result;
+        } finally {
+          // Remind about everything else still pending, even when the newest file failed, so a
+          // lost Slack message cannot leave a release waiting unseen.
+          const state = await getState();
+          for (const record of state.versions.filter((v) => v.status === "pending" && v.id !== announced)) {
+            await notifyPending(state, record, [], true);
+          }
         }
-        return result;
       }),
 
     /** Store a listed KBOB version as pending, e.g. to backfill old releases. */
