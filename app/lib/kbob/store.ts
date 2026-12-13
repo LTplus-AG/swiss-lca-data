@@ -45,7 +45,8 @@ export interface KbobStore {
   unlock(token: string): Promise<void>;
 }
 
-const LOCK_TTL_S = 30;
+/** Longer than the 60 s maxDuration of the routes that decide, so a live holder never outlasts it. */
+const LOCK_TTL_S = 90;
 
 export function recordId(version: string, sha256: string) {
   return `${version}-${sha256.slice(0, 12)}`;
@@ -98,10 +99,11 @@ export function fileStore(dir: string): KbobStore {
         await fs.rm(tmp, { force: true });
       }
     },
-    // Two files, so not atomic; the local store has one operator and the decision lock.
+    // Two files, pointer first: getState never serves a pending record, so if the record
+    // write fails it stays pending and the approve can be retried.
     async putRecord(record, makeCurrent) {
-      await writeJson(file("records", `${record.id}.json`), record);
       if (makeCurrent) await writeJson(file("current.json"), { id: record.id });
+      await writeJson(file("records", `${record.id}.json`), record);
     },
     getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
     async putDataset(dataset, legacy) {
@@ -167,7 +169,7 @@ export function vercelStore(): KbobStore {
     async putRecord(record, makeCurrent) {
       const tx = (await kv()).multi().hset(RECORDS_KEY, { [record.id]: record });
       if (makeCurrent) tx.set(CURRENT_KEY, record.id);
-      await tx.exec(); // MULTI/EXEC: both or neither
+      await tx.exec(); // MULTI/EXEC: no reader sees one write without the other
     },
     async getCurrent() {
       return (await kv()).get<string>(CURRENT_KEY);
@@ -194,9 +196,12 @@ export function vercelStore(): KbobStore {
       return (await (await kv()).set(LOCK_KEY, token, { nx: true, ex: LOCK_TTL_S })) === "OK" ? token : null;
     },
     async unlock(token) {
-      // Get then del is not atomic, but a holder only gets here well inside the TTL.
-      const store = await kv();
-      if ((await store.get<string>(LOCK_KEY)) === token) await store.del(LOCK_KEY);
+      // Compare and delete in one step, so an expired holder cannot release the next one's lock.
+      await (await kv()).eval(
+        'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end return 0',
+        [LOCK_KEY],
+        [token],
+      );
     },
   };
 }

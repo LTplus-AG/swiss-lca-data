@@ -86,8 +86,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     if (!currentId) return { current: null, versions };
     const pointed = versions.find((v) => v.id === currentId);
     if (pointed?.status === "approved") return { current: pointed, versions };
-    // Only an approved record is ever served. Approve writes record and pointer atomically and
-    // reject refuses the current record, so this is a store edited by hand or a lost record.
+    // Only an approved record is ever served. The pointer names another kind for a moment in
+    // the file store (pointer written first), or when a record was lost or edited by hand.
     console.error(`[kbob] current points at ${pointed?.status ?? "missing"} record ${currentId}; serving the newest approved one`);
     return { current: newest(versions, "approved"), versions };
   }
@@ -261,13 +261,17 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
       decide(async () => {
+        const latest = await getState();
+        // A retry of an approve that went through although its reply failed (a lost response).
+        if (options.onlyPending && latest.current?.id === ref) return { record: latest.current, current: true };
         const { state, found } = await findForAction(ref, options.onlyPending);
         const record = { ...found, status: "approved" as const };
         const makeCurrent =
           options.current === "unless-older"
             ? !state.current || compareRecords(found, state.current) >= 0
             : options.current !== false;
-        // One atomic write: a failure leaves the record pending, so the same Slack button can retry.
+        // Record and pointer in one write: a failure leaves the record pending, so the same
+        // Slack button can retry.
         await store.putRecord(record, makeCurrent);
         const current = makeCurrent || record.id === state.current?.id;
         await notify({ kind: "approved", record, previous: state.current, current });

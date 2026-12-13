@@ -2,6 +2,8 @@ import { after, NextResponse } from "next/server";
 import { kbob } from "@/lib/kbob";
 import { APPROVE_ACTION, REJECT_ACTION, replyToSlack, verifySlackRequest } from "@/lib/kbob/slack";
 
+// The decision lock (store.ts LOCK_TTL_S) assumes this bound.
+export const maxDuration = 60;
 /**
  * Slack interactivity endpoint for the Approve/Reject buttons. Requests must
  * carry Slack's signature. Buttons only act on a version that is still

@@ -3,6 +3,8 @@ import { kbob } from "@/lib/kbob";
 import { hasAdminKey } from "@/lib/auth";
 import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
 
+// The decision lock (store.ts LOCK_TTL_S) assumes this bound.
+export const maxDuration = 60;
 /**
  * POST { action: "approve" | "reject", version, current?: boolean }
  * Same effect as the Slack buttons. Approving an older stored version is a rollback;
