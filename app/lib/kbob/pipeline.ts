@@ -191,18 +191,19 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     throw onlyPending ? settled(state, ref, outcome) : new UnknownVersionError(ref);
   }
 
-  /** Approve and reject read state and write under one lock, so decisions never interleave. */
-  async function decide<T>(ref: string, outcome: "approved" | "rejected", onlyPending: boolean, run: () => Promise<T>): Promise<T> {
+  /**
+   * Approve and reject look up their record and write under one lock, so decisions never
+   * interleave. When the lock is held, a lookup that fails anyway (a repeated click on a decided
+   * record) wins over "busy", so it is answered even while a dead holder's lock lives.
+   */
+  async function decide<L, T>(lookup: () => Promise<L>, run: (found: L) => Promise<T>): Promise<T> {
     const token = await store.tryLock();
     if (!token) {
-      // A button on a record that is no longer pending can be answered without the lock, so a
-      // repeated click gets "already decided" even while a dead holder's lock lives. (In fileStore
-      // the record and pointer are separate writes, so its "current" flag can be a moment stale.)
-      if (onlyPending) await findForAction(ref, outcome, true);
+      await lookup();
       throw new BusyError("Another KBOB approve or reject is running. Try again.");
     }
     try {
-      return await run();
+      return await run(await lookup());
     } finally {
       // The lock expires anyway; a failed release must not turn a done decision into an error.
       await store.unlock(token).catch((error) => console.error("[kbob] unlock failed", error));
@@ -263,8 +264,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * `onlyPending` refuses anything not waiting for approval (Slack buttons).
      */
     approve: (ref: string, options: { current?: boolean | "unless-older"; onlyPending?: boolean } = {}) =>
-      decide(ref, "approved", !!options.onlyPending, async () => {
-        const { state, found } = await findForAction(ref, "approved", options.onlyPending);
+      decide(() => findForAction(ref, "approved", options.onlyPending), async ({ state, found }) => {
         const record = { ...found, status: "approved" as const };
         const makeCurrent =
           options.current === "unless-older"
@@ -279,8 +279,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       }),
 
     reject: (ref: string, options: { onlyPending?: boolean } = {}) =>
-      decide(ref, "rejected", !!options.onlyPending, async () => {
-        const { state, found } = await findForAction(ref, "rejected", options.onlyPending);
+      decide(() => findForAction(ref, "rejected", options.onlyPending), async ({ state, found }) => {
         if (found.status === "rejected") throw new ConflictError(`${found.id} is already rejected.`);
         if (found.id === state.current?.id) throw new ConflictError(`Version ${found.version} is current. Approve another version first.`);
         if (found.status === "approved" && found.id !== ref) {
