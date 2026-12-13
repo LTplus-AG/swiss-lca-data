@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
 
 export async function GET(request: Request) {
   try {
@@ -9,14 +9,7 @@ export async function GET(request: Request) {
 
     const loaded = await loadMaterials(version);
 
-    if (!loaded) {
-      return NextResponse.json({
-        success: true,
-        version: version || "current",
-        names: [],
-        count: 0,
-      });
-    }
+    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Map to names based on selected language

@@ -54,9 +54,13 @@ export function fileStore(dir: string): KbobStore {
       throw error;
     }
   };
+  // Write a temp file and rename it over the target, so a concurrent reader
+  // (local server while the CLI runs) never sees half a file.
   const writeJson = async (p: string, value: unknown) => {
     await fs.mkdir(path.dirname(p), { recursive: true });
-    await fs.writeFile(p, JSON.stringify(value));
+    const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(value));
+    await fs.rename(tmp, p);
   };
   const fromUrl = (url: string) => file(url.replace(/^file:\/\//, ""));
 

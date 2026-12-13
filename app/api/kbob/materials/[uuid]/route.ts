@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
 
 function normalizeUUID(uuid: string): string {
   // Remove any non-alphanumeric characters and convert to uppercase
@@ -12,9 +12,11 @@ export async function GET(
 ) {
   try {
     const { searchParams } = new URL(request.url);
-    const loaded = await loadMaterials(searchParams.get("version"));
+    const version = searchParams.get("version");
+    const loaded = await loadMaterials(version);
+    if (!loaded) return unknownVersion(version);
 
-    if (!loaded || loaded.materials.length === 0) {
+    if (loaded.materials.length === 0) {
       return NextResponse.json(
         {
           success: false,

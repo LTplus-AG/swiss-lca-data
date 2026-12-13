@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
 
 export async function GET(
   request: Request,
@@ -7,9 +7,11 @@ export async function GET(
 ) {
   try {
     const { searchParams } = new URL(request.url);
-    const loaded = await loadMaterials(searchParams.get("version"));
+    const version = searchParams.get("version");
+    const loaded = await loadMaterials(version);
+    if (!loaded) return unknownVersion(version);
     const group = safeDecode((await params).group).toLowerCase();
-    const materials = (loaded?.materials ?? []).filter(
+    const materials = loaded.materials.filter(
       (m) => (m.group ?? "").toLowerCase() === group
     );
 

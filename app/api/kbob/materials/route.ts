@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
 
 // Add helper function to attach CORS headers to a response
 function addCorsHeaders(
@@ -54,13 +54,7 @@ export async function GET(request: Request) {
 
     const loaded = await loadMaterials(version);
 
-    if (!loaded) {
-      // Not an empty success: clients would cache an empty dataset as valid.
-      return addCorsHeaders(
-        NextResponse.json({ success: false, error: `Unknown or unpublished KBOB version "${version}".` }, { status: 404 }),
-        request
-      );
-    }
+    if (!loaded) return addCorsHeaders(unknownVersion(version), request);
     const materials = loaded.materials;
 
     // Filter materials if search term is provided

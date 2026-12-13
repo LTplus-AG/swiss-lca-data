@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { kbob, type LegacyMaterial } from "@/lib/kbob";
 
 export type LoadedMaterials = { version: string; materials: LegacyMaterial[] };
@@ -14,3 +15,7 @@ export async function loadMaterials(version?: string | null): Promise<LoadedMate
   if (!loaded && wanted === "current") throw new Error("No approved KBOB version is current yet.");
   return loaded;
 }
+
+/** Not an empty success for an unknown version: clients would cache an empty dataset as valid. */
+export const unknownVersion = (version: string | null) =>
+  NextResponse.json({ success: false, error: `Unknown or unpublished KBOB version "${version}".` }, { status: 404 });

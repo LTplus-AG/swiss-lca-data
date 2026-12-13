@@ -89,6 +89,13 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
     expect(() => parseKbobWorkbook(moved)).toThrow(KbobLayoutError);
   });
 
+  it("fails when the total-energy energetic and material columns swap", () => {
+    const swapped = mutateV9((rows) => {
+      for (const row of rows) [row[12], row[13]] = [row[13], row[12]];
+    });
+    expect(() => parseKbobWorkbook(swapped)).toThrow(KbobLayoutError);
+  });
+
   it("fails when an indicator unit changed", () => {
     const changed = mutateV9((rows) => {
       const header = rows.findIndex((r) => String(r[0] ?? "").startsWith("ID-Nummer"));

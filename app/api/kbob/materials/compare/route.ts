@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadMaterials } from "@/api/kbob/lib/materials";
+import { loadMaterials, unknownVersion } from "@/api/kbob/lib/materials";
 
 // Helper to validate and map metric names
 const VALID_METRICS = {
@@ -37,14 +37,7 @@ export async function GET(request: Request) {
 
     const loaded = await loadMaterials(version);
 
-    if (!loaded) {
-      return NextResponse.json({
-        success: true,
-        version: version || "current",
-        comparison: [],
-        metrics: [],
-      });
-    }
+    if (!loaded) return unknownVersion(version);
     const materials = loaded.materials;
 
     // Normalize UUIDs for comparison

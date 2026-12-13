@@ -118,8 +118,11 @@ The store uses new keys (`kbob:v1:*` in KV, `kbob/v1/` in Blob) and does not rea
 
 ```bash
 vercel env pull .env.local --environment=production   # the CLI loads .env.local
-npm run kbob -- check && npm run kbob -- approve 9.0
-for v in 8.02 8.0 7.0 6.2 6.0 5.0; do npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current; done
+npm run kbob -- ingest 9.0 && npm run kbob -- approve 9.0
+# Stops at the first failed release; rerun from there.
+for v in 8.02 8.0 7.0 6.2 6.0 5.0; do
+  npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current || { echo "Failed at $v"; break; }
+done
 ```
 
 The loop keeps `?version=<label>` working for the older labels KBOB still lists. 4.0 is no longer on the KBOB page and is not restored.
