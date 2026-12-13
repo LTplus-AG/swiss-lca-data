@@ -47,6 +47,11 @@ export async function POST(request: Request) {
 
 async function act(ref: string, approve: boolean, who: string) {
   try {
+    // A second click, e.g. after a lost reply, or after someone decided elsewhere: say so, credit no one.
+    const decided = (await kbob().getState()).versions.find((v) => v.id === ref);
+    if (decided && decided.status === (approve ? "approved" : "rejected")) {
+      return { replace_original: true, text: `KBOB ${decided.version} is already ${decided.status}.` };
+    }
     if (approve) {
       const { record, current } = await kbob().approve(ref, { onlyPending: true, current: "unless-older" });
       const note = current ? "It is now current." : "Published as an older version; current is unchanged.";

@@ -29,7 +29,7 @@ export interface KbobStore {
   listRecords(): Promise<VersionRecord[]>;
   /** Store a new record. False, and nothing written, when the id already exists. */
   addRecord(record: VersionRecord): Promise<boolean>;
-  /** Write a record; with `makeCurrent`, point current at it in the same atomic write. */
+  /** Write a record; with `makeCurrent`, also point current at it (atomically in KV, not in fileStore). */
   putRecord(record: VersionRecord, makeCurrent?: boolean): Promise<void>;
   /** Id of the current record. */
   getCurrent(): Promise<string | null>;
@@ -45,7 +45,10 @@ export interface KbobStore {
   unlock(token: string): Promise<void>;
 }
 
-/** Longer than the 60 s maxDuration of the routes that decide, so a live holder never outlasts it. */
+/**
+ * Longer than the 60 s maxDuration of the routes that decide, so a live holder never outlasts
+ * it. The CLI has no such bound; a CLI decision slower than this can overlap another.
+ */
 const LOCK_TTL_S = 90;
 
 export function recordId(version: string, sha256: string) {
@@ -99,11 +102,11 @@ export function fileStore(dir: string): KbobStore {
         await fs.rm(tmp, { force: true });
       }
     },
-    // Two files, pointer first: getState never serves a pending record, so if the record
-    // write fails it stays pending and the approve can be retried.
+    // Two writes, not atomic: a failure between them leaves the record approved but not
+    // current. Local use only (CLI, dev server); approve it again by id from the CLI.
     async putRecord(record, makeCurrent) {
-      if (makeCurrent) await writeJson(file("current.json"), { id: record.id });
       await writeJson(file("records", `${record.id}.json`), record);
+      if (makeCurrent) await writeJson(file("current.json"), { id: record.id });
     },
     getCurrent: async () => (await readJson<{ id: string }>(file("current.json")))?.id ?? null,
     async putDataset(dataset, legacy) {

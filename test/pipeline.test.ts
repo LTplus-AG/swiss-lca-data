@@ -125,9 +125,7 @@ describe("KBOB update path", () => {
   it("lets Slack buttons act only on pending records", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id, { onlyPending: true });
-    // Approving the current record again is a no-op (a retried click), not a decision.
-    expect((await ctx.pipeline.approve(record.id, { onlyPending: true })).current).toBe(true);
-    expect(ctx.events.filter((e) => e.kind === "approved")).toHaveLength(1);
+    await expect(ctx.pipeline.approve(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
     await expect(ctx.pipeline.reject(record.id, { onlyPending: true })).rejects.toThrow(/No pending/);
   });
 
@@ -298,8 +296,6 @@ describe("KBOB update path", () => {
 
     expect((await slackApprove()).current).toBe(true);
     expect((await ctx.pipeline.getState()).current?.id).toBe(record.id);
-    // A third click (the second reply was lost) succeeds without changing anything.
-    expect(await slackApprove()).toMatchObject({ current: true, record: { id: record.id } });
   });
 
   it("refuses unknown versions", async () => {
