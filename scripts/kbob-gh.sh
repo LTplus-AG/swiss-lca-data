@@ -43,10 +43,10 @@ call() {
   fi
 }
 
-# issue_for RECORD: the numbers of the open approval issues for RECORD, one per line. Lists issues
-# rather than searching them: the search index lags, and a lagging miss would open a duplicate.
+# issue_for RECORD: the numbers of the open approval issues for RECORD, one per line. Pages through
+# every open issue rather than searching: the search index lags, and a miss would open a duplicate.
 issue_for() {
-  gh issue list --state open --limit 200 --json number,title \
+  gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" \
     --jq ".[] | select(.title == \"KBOB $1 waits for approval\") | .number"
 }
 
@@ -140,7 +140,8 @@ case "${1:-}" in
   settle)
     id=$(record_id "${2:-}")
     [[ ${3:-} == approved || ${3:-} == rejected ]] || { error "settle needs approved or rejected"; exit 2; }
-    for n in $(issue_for "$id"); do
+    open=$(issue_for "$id") # a failed lookup fails the step instead of passing as "none open"
+    for n in $open; do
       gh issue close "$n" --comment "KBOB record \`$id\` was $3." >/dev/null
     done
     ;;

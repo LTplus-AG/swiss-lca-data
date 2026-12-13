@@ -51,7 +51,7 @@ function fakeGh(open: number[] | "fail" = []) {
   const bin = mkdtempSync(path.join(tmpdir(), "kbob-gh-bin-"));
   writeFileSync(
     path.join(bin, "gh"),
-    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[[ "$1 $2" == "issue list" ]] && { ${list}; exit; }\nexit 0\n`,
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[[ $1 == api ]] && { ${list}; exit; }\nexit 0\n`,
     { mode: 0o755 },
   );
   return { PATH: `${bin}:${process.env.PATH}`, calls: () => readFileSync(path.join(bin, "calls"), "utf8") };
@@ -177,6 +177,11 @@ describe("kbob-gh.sh approval issue", () => {
     const { result } = await run(["notify", pending.id], {}, { ...github, PATH: gh.PATH });
     expect(result).toMatchObject({ code: 1 });
     expect(gh.calls()).not.toContain("issue create");
+  });
+
+  it("fails to settle when the issue lookup fails", async () => {
+    const { result } = await run(["settle", pending.id, "approved"], {}, { PATH: fakeGh("fail").PATH });
+    expect(result).toMatchObject({ code: 1 });
   });
 
   it("closes every open issue for the record", async () => {
