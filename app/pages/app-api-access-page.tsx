@@ -43,7 +43,6 @@ import {
   GitCompare,
   AlertCircle,
   Lock,
-  Dice1, // Changed from Dice to Dice1
 } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
@@ -98,26 +97,6 @@ const METRIC_OPTIONS = [
 
 // Then define API_ENDPOINTS
 const API_ENDPOINTS = [
-  {
-    name: "Get Random Materials",
-    method: "GET",
-    endpoint: "/api/kbob/materials/random",
-    description: "Get a random sample of materials from the database.",
-    params: [
-      {
-        name: "count",
-        type: "random-number",
-        description: "Number of random materials to return (1-10)",
-        min: 1,
-        max: 10,
-      },
-      {
-        name: "version",
-        type: "string",
-        description: "Optional: KBOB data version (e.g., '7.0'). Defaults to current version.",
-      },
-    ],
-  },
   {
     name: "Search Materials",
     method: "GET",
@@ -354,28 +333,6 @@ const RESPONSE_EXAMPLES = {
   "metrics": ["ubp21Total", "gwpTotal"],
   "language": "de"
 }`,
-  "Get Random Materials": `{
-  "success": true,
-  "materials": [
-    {
-      "uuid": "21330D47-1D7A-36C8-7F0E-CB11F4CB2767",
-      "nameDE": "2-Komponenten Klebstoff",
-      "nameFR": "Colle à 2 composants",
-      "density": "1500",
-      "unit": "kg",
-      "ubp21Total": 2140,
-      "ubp21Production": 1890,
-      "ubp21Disposal": 250,
-      "gwpTotal": 4.32,
-      "gwpProduction": 3.95,
-      "gwpDisposal": 0.37,
-      "biogenicCarbon": 0
-    }
-    // ... more random materials
-  ],
-  "count": 10,
-  "totalMaterials": 244
-}`,
   "Get Indicators": `{
   "success": true,
   "indicators": [
@@ -403,12 +360,12 @@ const DOCUMENTATION_SECTIONS = {
       {
         title: "Authentication",
         content:
-          "The API uses JWT Bearer tokens for authentication. Tokens must be included in the Authorization header of each request.",
+          "Reading KBOB data is public: GET requests need no key.",
       },
       {
         title: "Rate Limiting",
         content:
-          "If applicable, rate limits are enforced based on the API plan.",
+          "About 300 requests per 15 minutes per IP address (best effort, counted per server instance).",
       },
       {
         title: "Usage Tracking",
@@ -423,10 +380,6 @@ const DOCUMENTATION_SECTIONS = {
         title: "Versioning",
         content:
           "API responses include a 'version' field in the metadata indicating which KBOB data version is being returned. You can request a specific version using the 'version' query parameter (e.g. ?version=7.0).",
-      },
-      {
-        title: "API Key Management",
-        content: "Revoked keys cannot be used for authentication.",
       },
     ],
   },
@@ -539,7 +492,6 @@ const DOCUMENTATION_SECTIONS = {
       "The density field is a string to accommodate ranges and special values",
       "All impact values (ubp21, gwp) can be null and should be handled accordingly",
       "Material names are provided in both German (DE) and French (FR)",
-      "For testing or exploration, use the 'Get Random Materials' endpoint instead",
       "The response typically contains 200+ materials",
     ],
     dataTypes: {
@@ -755,29 +707,6 @@ const DOCUMENTATION_SECTIONS = {
       },
     ],
   },
-  "Get Random Materials": {
-    overview: "Returns a random sample of materials from the KBOB database.",
-    usage:
-      "Optionally specify the number of random materials to return using the 'count' parameter. Default is 10 materials.",
-    responseFields: [
-      { name: "success", type: "boolean", description: "Operation status" },
-      {
-        name: "materials",
-        type: "array",
-        description: "Array of randomly selected materials",
-      },
-      {
-        name: "count",
-        type: "number",
-        description: "Number of materials returned",
-      },
-      {
-        name: "totalMaterials",
-        type: "number",
-        description: "Total number of materials in database",
-      },
-    ],
-  },
   "Get Indicators": {
     overview:
       "Returns all available environmental impact indicators with their metadata.",
@@ -944,13 +873,7 @@ export default function ApiAccessPage() {
 
     return `const baseUrl = "https://lcadata.ch"; 
 
-fetch('${fullUrl}', {
-  method: '${selectedEndpoint.method}',
-  headers: {
-    'Content-Type': 'application/json',
-    'Authorization': 'Bearer YOUR_API_KEY'
-  }
-})
+fetch('${fullUrl}')
   .then(response => response.json())
   .then(data => console.log(data))
   .catch(error => console.error('Error:', error));`;
@@ -981,17 +904,7 @@ fetch('${fullUrl}', {
       const fullUrl = `${window.location.origin}${url}${queryParams ? `?${queryParams}` : ""
         }`;
 
-      // Get the first API key from Next.js env config
-      const apiKey = process.env.API_KEYS?.split(",")[0];
-      console.log("Using API key:", apiKey ? "Found" : "Not found"); // Debug log
-
-      const response = await fetch(fullUrl, {
-        method: selectedEndpoint.method,
-        headers: {
-          "Content-Type": "application/json",
-          ...(apiKey && { "Authorization": `Bearer ${apiKey}` })
-        },
-      });
+      const response = await fetch(fullUrl, { method: selectedEndpoint.method });
 
       const data = await response.json();
       setResponse(JSON.stringify(data, null, 2));
@@ -1507,9 +1420,6 @@ fetch('${fullUrl}', {
                       <div className="flex items-center space-x-2">
                         {endpoint.name === "Get All Materials" && (
                           <Database className="h-4 w-4" />
-                        )}
-                        {endpoint.name === "Get Random Materials" && (
-                          <Dice1 className="h-4 w-4" />
                         )}
                         {endpoint.name === "Search Materials" && (
                           <Search className="h-4 w-4" />

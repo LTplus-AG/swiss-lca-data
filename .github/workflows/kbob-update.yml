@@ -1,0 +1,67 @@
+# Daily KBOB check with a human approval gate. See README "KBOB Data Ingestion".
+#
+# check:   stores a new KBOB file as pending (GET /api/cron/kbob) and writes a summary for the reviewer.
+# approve: waits in the `kbob-approval` environment until a required reviewer approves it in GitHub,
+#          then publishes exactly the record the check stored. A newer run replaces a waiting one,
+#          so each day asks again until the record is approved or rejected.
+# reject:  run the workflow by hand with a record id to reject it for good.
+name: KBOB update
+
+on:
+  schedule:
+    - cron: "0 5 * * *" # 06:00 CET, 07:00 CEST
+  workflow_dispatch:
+    inputs:
+      reject:
+        description: Record id to reject instead of running the check, e.g. 9.0-9ae2dfecbbc1
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  KBOB_API: ${{ vars.KBOB_API_URL || 'https://www.lcadata.ch' }}
+
+jobs:
+  check:
+    if: ${{ !inputs.reject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      record: ${{ steps.check.outputs.record }}
+      needs_approval: ${{ steps.check.outputs.needs_approval }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: check
+        run: scripts/kbob-gh.sh check
+        env:
+          CRON_SECRET: ${{ secrets.KBOB_CRON_SECRET }}
+
+  approve:
+    needs: check
+    if: ${{ needs.check.outputs.needs_approval == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: kbob-approval
+    concurrency:
+      group: kbob-approval
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/kbob-gh.sh approve "$RECORD"
+        env:
+          RECORD: ${{ needs.check.outputs.record }}
+          ADMIN_KEY: ${{ secrets.KBOB_ADMIN_KEY }}
+
+  reject:
+    if: ${{ inputs.reject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: kbob-approval
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/kbob-gh.sh reject "$RECORD"
+        env:
+          RECORD: ${{ inputs.reject }}
+          ADMIN_KEY: ${{ secrets.KBOB_ADMIN_KEY }}

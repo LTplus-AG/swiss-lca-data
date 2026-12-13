@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { MATERIALS_KEY } from "../../lib/storage";
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 interface MaterialField {
   label: string;
@@ -10,17 +10,8 @@ interface MaterialField {
 
 export async function GET() {
   try {
-    const materials = await kv.get<any[]>(MATERIALS_KEY);
-
-    if (!materials || !materials.length) {
-      return NextResponse.json({
-        success: true,
-        fields: [],
-      });
-    }
-
-    // Get first material to extract field names and example values
-    const sampleMaterial = materials[0];
+    // Field names and example values from the first material
+    const sampleMaterial = (await loadMaterials()).materials[0];
 
     const fields: MaterialField[] = Object.entries(sampleMaterial)
       .filter(([key]) => !key.startsWith("_")) // Exclude internal fields
@@ -40,14 +31,6 @@ export async function GET() {
       fields,
     });
   } catch (error) {
-    console.error("Error fetching material fields:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch material fields",
-        fields: [],
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

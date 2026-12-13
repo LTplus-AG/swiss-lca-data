@@ -1,44 +1,24 @@
 import { NextResponse } from "next/server";
-import { LAST_INGESTION_KEY } from "../lib/storage";
-import { put } from "@vercel/blob";
-import axios from "axios";
-import * as XLSX from "xlsx";
-import {
-  getMonitoringLink,
-  processExcelData,
-  saveMaterialsToDB,
-} from "@/lib/kbob-service";
+import { kbob } from "@/lib/kbob";
+import { hasAdminKey } from "@/lib/auth";
+import { errorResponse, unauthorized } from "@/api/kbob/lib/respond";
 
-export async function POST() {
+export const maxDuration = 60;
+
+/** POST { version: "8.02" } stores that KBOB release as pending. Approve it separately. */
+export async function POST(request: Request) {
+  if (!hasAdminKey(request)) return unauthorized();
+  const { version } = ((await request.json().catch(() => null)) ?? {}) as { version?: string };
   try {
-    const monitoringLink = await getMonitoringLink();
-
-    const response = await axios.get(monitoringLink, {
-      responseType: "arraybuffer",
-    });
-
-    const workbook = XLSX.read(response.data, { type: "buffer" });
-    const materials = processExcelData(workbook);
-
-    // Save materials to both KV and Blob storage
-    await saveMaterialsToDB(materials);
-
-    // Update last ingestion timestamp
-    await put(LAST_INGESTION_KEY, new Date().toISOString(), {
-      access: "public",
-      contentType: "text/plain",
-    });
-
-    return NextResponse.json({
-      success: true,
-      materialsCount: materials.length,
-      timestamp: new Date().toISOString(),
-    });
+    if (typeof version !== "string") {
+      const available = await kbob()
+        .listPublications()
+        .then((list) => list.map((p) => p.version))
+        .catch(() => undefined); // the 400 must not depend on kbob.admin.ch being up
+      return NextResponse.json({ error: "Body must be { version: string }", available }, { status: 400 });
+    }
+    return NextResponse.json({ success: true, ...(await kbob().ingestVersion(version)) });
   } catch (error) {
-    console.error("Ingestion failed:", error);
-    return NextResponse.json(
-      { error: "Failed to ingest KBOB data" },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

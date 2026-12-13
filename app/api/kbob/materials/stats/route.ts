@@ -1,15 +1,6 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { MATERIALS_KEY } from "../../lib/storage";
-
-interface KBOBMaterial {
-  [key: string]: any; // Allow any string key for dynamic metric access
-  uuid: string;
-  nameDE: string;
-  nameFR: string;
-  density?: string | null;
-  unit?: string;
-}
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 export async function GET(request: Request) {
   try {
@@ -27,18 +18,8 @@ export async function GET(request: Request) {
       );
     }
 
-    // Get materials from KV store
-    const materials = await kv.get<KBOBMaterial[]>(MATERIALS_KEY);
-
-    if (!materials || !materials.length) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "No materials found",
-        },
-        { status: 404 }
-      );
-    }
+    const { version, materials: loaded } = await loadMaterials(searchParams.get("version"));
+    const materials: Record<string, unknown>[] = loaded; // indexed by the metric name below
 
     // Filter out materials where the metric value is null
     const validMaterials = materials.filter(
@@ -78,19 +59,13 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
+      version,
       metric,
       stats,
       unit,
     });
   } catch (error) {
-    console.error("Error calculating statistics:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to calculate statistics",
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }
 

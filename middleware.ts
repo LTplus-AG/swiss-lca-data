@@ -1,55 +1,53 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { validateApiKey } from "./app/middleware/apiKey";
+import { adminKey } from "./app/lib/auth";
 import { rateLimiter } from "./app/middleware/rateLimit";
 
-// Check if we're in development mode
-const isDevelopment = process.env.NODE_ENV === "development";
+// Non-GET routes that skip the key check here and decide in the route.
+const NO_KEY_CHECK = [
+  "/api/export/excel", // stateless xlsx export for the site's own pages; stores nothing
+];
 
-// This function can be marked `async` if using `await` inside
-export async function middleware(request: NextRequest) {
-  console.log('Middleware running for path:', request.nextUrl.pathname);
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, X-API-Key, Content-Type",
+  "Access-Control-Expose-Headers": "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset",
+  "Access-Control-Max-Age": "86400",
+};
 
-  // Only apply to API routes
-  if (request.nextUrl.pathname.startsWith('/api/')) {
-    console.log('Processing API route');
-    
-    // Apply rate limiting
-    const rateLimitResponse = rateLimiter(request);
-    if (rateLimitResponse.status === 429) {
-      console.log('Rate limit exceeded');
-      return rateLimitResponse;
-    }
+/**
+ * KBOB data is public: GET and HEAD need no key. Everything else needs an admin
+ * key here (except NO_KEY_CHECK), and the admin routes check it again themselves.
+ */
+export function middleware(request: NextRequest) {
+  // Preflights are answered here and not counted: they carry no data and do no work.
+  if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: CORS });
 
-    // Skip API key validation for Slack interactive endpoint
-    if (request.nextUrl.pathname === '/api/slack/interactive') {
-      console.log('Skipping API key validation for Slack interactive endpoint');
-      return NextResponse.next();
-    }
-
-    // Skip API key validation in development mode
-    if (isDevelopment) {
-      console.log('Development mode detected - skipping API key validation');
-      return NextResponse.next();
-    }
-
-    // Validate API key
-    const apiKeyResponse = validateApiKey(request);
-    if (apiKeyResponse.status === 403) {
-      console.log('API key validation failed');
-      return apiKeyResponse;
-    }
-
-    console.log('API route processing completed');
-    return apiKeyResponse;
+  if (request.method === "GET" || request.method === "HEAD") {
+    // Reads count against the client IP even with a key: reads need none, and the old
+    // bundled key must not give anyone a shared bucket to exhaust.
+    const limited = rateLimiter(clientIp(request));
+    // CORS on a 429 too, so browser clients can read the status and Retry-After.
+    for (const [name, value] of Object.entries(CORS)) limited.headers.set(name, value);
+    return limited;
   }
 
-  return NextResponse.next();
+  const key = adminKey(request);
+  const limited = rateLimiter(key ?? clientIp(request));
+  if (limited.status === 429) return limited;
+
+  const { pathname } = request.nextUrl;
+  if (NO_KEY_CHECK.includes(pathname) || process.env.NODE_ENV === "development" || key) return limited;
+  return NextResponse.json({ error: "Invalid API key" }, { status: 403 });
 }
 
-// Configure middleware matching
-export const config = {
-  matcher: [
-    '/api/:path*'
-  ]
-};
+/**
+ * Vercel sets x-real-ip (and overwrites x-forwarded-for) to the client address.
+ * Off Vercel these headers come from the client, so the limit is only as good as the proxy.
+ */
+function clientIp(request: NextRequest) {
+  return request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+}
+
+export const config = { matcher: ["/api/:path*"] };

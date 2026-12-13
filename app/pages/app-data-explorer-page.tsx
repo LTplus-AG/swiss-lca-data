@@ -22,7 +22,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ImpactChart } from "@/components/impact-chart";
 import { Search, CheckSquare, Square, X } from "lucide-react";
-import { clientConfig } from "@/lib/client-config";
 
 interface KBOBMaterial {
   id: string;
@@ -162,11 +161,7 @@ export default function DataExplorerPage() {
   useEffect(() => {
     const fetchVersions = async () => {
       try {
-        const response = await fetch("/api/kbob/versions", {
-          headers: {
-            'Authorization': `Bearer ${clientConfig.API_KEY}`
-          }
-        });
+        const response = await fetch("/api/kbob/versions");
         const data = await response.json();
         if (data.versions && Array.isArray(data.versions)) {
           setAvailableVersions(data.versions);
@@ -194,11 +189,7 @@ export default function DataExplorerPage() {
   useEffect(() => {
     const fetchIndicators = async () => {
       try {
-        const response = await fetch("/api/kbob/indicators", {
-          headers: {
-            'Authorization': `Bearer ${clientConfig.API_KEY}`
-          }
-        });
+        const response = await fetch("/api/kbob/indicators");
         const data = await response.json();
         if (data.success && Array.isArray(data.indicators)) {
           setIndicators(data.indicators);
@@ -270,11 +261,7 @@ export default function DataExplorerPage() {
     fetchingVersionsRef.current.add(version);
 
     try {
-      const response = await fetch(`/api/kbob/materials?pageSize=all&version=${version}`, {
-        headers: {
-          'Authorization': `Bearer ${clientConfig.API_KEY}`
-        }
-      });
+      const response = await fetch(`/api/kbob/materials?pageSize=all&version=${version}`);
       const data = await response.json();
 
       if (data.success && Array.isArray(data.materials)) {
@@ -300,11 +287,7 @@ export default function DataExplorerPage() {
       // Use latest version if available, otherwise no version param (defaults to current)
       const latestVersion = availableVersions.length > 0 ? availableVersions[0].version : null;
       const versionParam = latestVersion ? `&version=${latestVersion}` : "";
-      const response = await fetch(`/api/kbob/materials?pageSize=all${versionParam}`, {
-        headers: {
-          'Authorization': `Bearer ${clientConfig.API_KEY}`
-        }
-      });
+      const response = await fetch(`/api/kbob/materials?pageSize=all${versionParam}`);
       const data = await response.json();
 
       if (data.success && Array.isArray(data.materials)) {

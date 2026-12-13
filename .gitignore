@@ -47,3 +47,4 @@ ngrok.txt
 # downloads
 downloads/*
 .env*.local
+.kbob-store/

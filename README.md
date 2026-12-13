@@ -12,38 +12,35 @@ A web application providing access to environmental impact data for construction
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 24 (see `.nvmrc`; Vercel builds use `engines.node`)
 - npm or yarn
 - Vercel account (for KV storage)
 - Clerk account (for authentication)
-- Slack workspace (for notifications and approval workflow)
+- GitHub Actions (daily KBOB check and its approval gate)
 
 ## Environment Variables
 
-Create a `.env.local` file with the following variables:
+Create a `.env.local` file:
 
 ```bash
-# API Configuration
-API_SECRET_KEY=your_api_secret_key
-NEXT_PUBLIC_API_URL=http://localhost:3000
+# Vercel KV + Blob (KBOB version state and datasets)
+KV_REST_API_URL=...
+KV_REST_API_TOKEN=...
+BLOB_READ_WRITE_TOKEN=...
 
-# Vercel KV Storage
-KV_REST_API_URL=your_kv_url
-KV_REST_API_TOKEN=your_kv_token
+# Clerk
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=...
+CLERK_SECRET_KEY=...
 
-# Clerk Authentication
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
-CLERK_SECRET_KEY=your_clerk_secret_key
+# Admin keys for ingest/approve/check (comma-separated). GET reads are public and
+# need no key. Old API_KEYS values that clients still send are ignored.
+ADMIN_API_KEYS=admin1
 
-# Admin Access
-NEXT_PUBLIC_ADMIN_USER_ID=your_admin_user_id
-NEXT_PUBLIC_ADMIN_PASSWORD=your_admin_password
+# KBOB update path
+CRON_SECRET=...            # the GitHub workflow sends it to /api/cron/kbob; without it the check is refused
 
-# Slack Integration
-SLACK_WEBHOOK_URL=your_slack_webhook_url
-
-# API Keys for protected endpoints
-API_KEYS=key1,key2,key3
+# Local development without Vercel storage
+KBOB_STORE_DIR=.kbob-store
 ```
 
 ## Getting Started
@@ -87,99 +84,60 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 
 ## KBOB Data Ingestion
 
-The application includes an automated system for keeping KBOB data up-to-date:
+All of it lives in `app/lib/kbob/` behind `kbob()` (`app/lib/kbob/index.ts`); the API routes only call it.
 
-### Automated Daily Checks
+1. **Check** (daily GitHub workflow `kbob-update`, `GET /api/cron/kbob`): reads the KBOB download page, downloads the newest xlsx and hashes it.
+2. **Parse and validate**: the header block must match the known KBOB layout, the version the file declares must match its label on the KBOB page, every material ID must match its group heading, and there must be at least 200 materials, or the import fails. Smaller problems become warnings stored with the dataset.
+3. **Store** as *pending* under `kbob/v1/<version>-<sha256 prefix>/<ingest id>/` in Blob. Nothing is served yet.
+4. **Approve or reject** in GitHub (below) or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
-- A daily cron job runs at 9:00 AM to check for new KBOB data versions
-- It monitors the KBOB website for new Excel files
-- When a new version is detected, a notification is sent to Slack
+A file KBOB replaces under the same label becomes a separate pending record. The GitHub approval only acts on pending records and never moves current backwards. A label in approve or reject means its pending record; unpublishing an approved record takes its record id (`9.0-9ae2dfecbbc1`). Reads fail until a version is approved, so clients never cache an empty list. Blob URLs, pending ones included, are public but unlisted; the API serves only approved records.
 
-### Approval Workflow
+Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 
-- New data versions require manual approval before ingestion
-- Slack notifications include a data preview and approval/rejection buttons
-- Administrators can review the data before it's added to the database
+| Route | Body | Effect |
+|---|---|---|
+| `GET /api/cron/kbob` | | Run the daily check now |
+| `POST /api/kbob/ingest` | `{ "version": "8.02" }` | Store a listed KBOB release as pending |
+| `POST /api/kbob/approve-version` | `{ "action": "approve" \| "reject", "version": "9.0", "current": true \| false \| "unless-older", "onlyPending": false }` | Publish (and by default make current) or reject |
 
-### Version Management
+### Approval in GitHub
 
-- All ingested versions are tracked with metadata
-- The system maintains a history of all versions
-- API endpoints are available to view version history
+`.github/workflows/kbob-update.yml` runs every morning:
 
-### Manual Triggers
+1. **check** calls `GET /api/cron/kbob`. A new file is stored as pending, and the run page shows its version, material count, warnings and what it changes against the current dataset.
+2. **approve** waits in the `kbob-approval` environment. GitHub notifies the required reviewers (email, web, mobile app). *Approve and deploy* publishes exactly the record the check stored; *Reject* leaves it pending, and the next morning asks again. A newer run replaces a waiting one.
+3. To reject a file for good, run the workflow by hand with the record id (`9.0-9ae2dfecbbc1`) as the `reject` input. That also needs a reviewer.
 
-- Administrators can manually trigger version checks via API
-- Protected endpoints require API key authentication
+When KBOB's newest file is already decided, the check offers the newest pending record of a label with nothing approved (a backfill) instead, unless a later file came in under that label. A failed check fails the run and offers nothing, and GitHub emails about failed scheduled runs. GitHub disables scheduled workflows after 60 days without repository activity and emails first; re-enable it on the Actions tab. All steps are in `scripts/kbob-gh.sh`, which runs the same way locally.
 
-## Testing the Ingestion Flow
+Setup, once:
 
-You can test the KBOB data ingestion flow without modifying the database in several ways:
+- Repository secret `KBOB_CRON_SECRET`: the same value as `CRON_SECRET` in Vercel.
+- Environment `kbob-approval`: add the required reviewers, allow only the `main` branch, and add the environment secret `KBOB_ADMIN_KEY`, one of the `ADMIN_API_KEYS` values. Only approved jobs can read it.
+- Optional repository variable `KBOB_API_URL` to point the workflow elsewhere (default `https://www.lcadata.ch`).
 
-### Using the Web Interface
+`.github/workflows/kbob-e2e.yml` runs the unit tests and tests all of this on pull requests that touch the paths it lists: it builds the app, starts it with a throwaway file store, and runs `scripts/kbob-e2e.sh` against the live KBOB site through the same script.
 
-1. Visit `/kbob-test` in your browser to access the test interface
-2. In the Authentication section:
-   - In development mode: Authentication is optional
-   - In production mode: Enter your API key
-3. Follow the step-by-step process:
-   - Step 1: Click "Run Detection Test" to start the test flow
-   - Step 2: After detection completes, you can simulate approval
-   - Step 3: Alternatively, you can simulate rejection
-
-### Using the API Endpoints
-
-You can test the flow programmatically using these API endpoints:
-
-1. `GET /api/kbob/test-flow?step=detect` - Run the detection step
-2. `GET /api/kbob/test-flow?step=approve` - Simulate approval
-3. `GET /api/kbob/test-flow?step=reject` - Simulate rejection
-
-When calling these endpoints programmatically, include an Authorization header with your API key:
-
-```
-Authorization: Bearer your_api_key_here
-```
-
-In development mode, authentication is optional for testing purposes.
-
-### Using the CLI Script
-
-For command-line testing, use the provided script:
+The same commands run locally against a directory store:
 
 ```bash
-# Run the detection step
-node scripts/test-kbob-flow.js detect
-
-# Simulate approval
-node scripts/test-kbob-flow.js approve
-
-# Simulate rejection
-node scripts/test-kbob-flow.js reject
-
-# With API key (required in production)
-node scripts/test-kbob-flow.js detect --api-key=your_api_key_here
+KBOB_STORE_DIR=.kbob-store npm run kbob -- check
+KBOB_STORE_DIR=.kbob-store npm run kbob -- approve 9.0
+npm test
 ```
 
-This script provides a convenient way to test the full flow including Slack notifications without using the web interface.
+### Seeding a new store
 
-### Using Slack Interactions
+A new store (such as the first deploy of `kbob:v1:*`) serves nothing until something is approved. Seed it before deploying:
 
-1. Run the detection step using any of the methods above
-2. You'll receive a test notification in Slack with approval/rejection buttons
-3. Click the buttons in Slack to simulate the approval/rejection process
-
-### What Happens During Testing
-
-The test flow:
-
-1. Runs the actual scraper to find the latest KBOB data
-2. Processes the Excel file to extract materials
-3. Sends real notifications to Slack with test indicators
-4. Simulates the approval/rejection process
-5. Does NOT modify the actual database or ingest any data
-
-All test data is stored separately from production data using a different key in the KV store, and all Slack messages are clearly marked as tests.
+```bash
+vercel env pull .env.local --environment=production   # the CLI loads .env.local
+npm run kbob -- ingest 9.0 && npm run kbob -- approve 9.0 &&
+for v in 8.02 8.0 7.0 6.2 6.0 5.0; do   # stops at the first failure; rerun from there
+  npm run kbob -- ingest $v && npm run kbob -- approve $v --not-current || { echo "Failed at $v"; break; }
+done
+```
 
 ## License
 
@@ -190,15 +148,3 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
 The easiest way to deploy this app is to use the [Vercel Platform](https://vercel.com/new) from the creators of Next.js.
 
 Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
-
-## Slack Integration
-
-The application uses Slack for notifications and interactive approval workflows. To set up Slack integration:
-
-1. Create a Slack app in your workspace at [api.slack.com/apps](https://api.slack.com/apps)
-2. Enable Incoming Webhooks and create a webhook URL
-3. Add the webhook URL to your `.env.local` file as `SLACK_WEBHOOK_URL`
-4. Enable Interactivity for your Slack app (required for approval buttons)
-5. Set the Interactivity Request URL to `https://your-domain.com/api/slack/interactive`
-
-For detailed setup instructions, see [docs/slack-setup.md](docs/slack-setup.md).

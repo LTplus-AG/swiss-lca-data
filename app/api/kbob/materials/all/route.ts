@@ -1,52 +1,13 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { MATERIALS_KEY } from "../../lib/storage";
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
-interface KBOBMaterial {
-  uuid: string;
-  nameDE: string;
-  nameFR: string;
-  density: string;
-  densityMin: number | null;
-  densityMax: number | null;
-  unit: string;
-  ubp21Total: number | null;
-  ubp21Production: number | null;
-  ubp21Disposal: number | null;
-  gwpTotal: number | null;
-  gwpProduction: number | null;
-  gwpDisposal: number | null;
-  biogenicCarbon: number | null;
-}
-
-export async function GET() {
+/** Every material of `?version` (default current). Kept for existing consumers; /api/kbob/materials?pageSize=all is the same data. */
+export async function GET(request: Request) {
   try {
-    // Get all materials from KV store
-    const materials = await kv.get<KBOBMaterial[]>(MATERIALS_KEY);
-
-    if (!materials) {
-      return NextResponse.json({
-        success: true,
-        materials: [],
-        count: 0,
-      });
-    }
-
-    return NextResponse.json({
-      success: true,
-      materials,
-      count: materials.length,
-    });
+    const { version, materials } = await loadMaterials(new URL(request.url).searchParams.get("version"));
+    return NextResponse.json({ success: true, version, materials, count: materials.length });
   } catch (error) {
-    console.error("Error fetching all materials:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch materials",
-        materials: [],
-        count: 0,
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

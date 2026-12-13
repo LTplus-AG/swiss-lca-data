@@ -23,8 +23,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
-import { useUser } from "@clerk/nextjs";
-import { useRouter } from "next/navigation"; // Note: using next/navigation, not next/router
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 
 const navItems = [
@@ -36,27 +34,12 @@ const navItems = [
 ];
 
 export function Navbar() {
-  const { user } = useUser();
-  const isAdmin = user?.publicMetadata?.role === "admin"; // Check if the user is an admin
-  const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
-  const [password, setPassword] = useState("");
   const [language, setLanguage] = useState("en");
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false); // Define isOpen state
-  const router = useRouter();
 
   const handleLanguageChange = (value: string) => {
     setLanguage(value);
-  };
-
-  const handlePasswordSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (password === process.env.NEXT_PUBLIC_ADMIN_PASSWORD) {
-      setShowPasswordPrompt(false);
-      router.push("/admin-console"); // This uses the App Router navigation
-    } else {
-      alert("Incorrect password");
-    }
   };
 
   const toggleDropdown = () => {
@@ -146,24 +129,6 @@ export function Navbar() {
               </Link>
             </SignedOut>
 
-            {isAdmin && (
-              <>
-                <Button onClick={() => setShowPasswordPrompt(true)}>
-                  Admin Console
-                </Button>
-                {showPasswordPrompt && (
-                  <form onSubmit={handlePasswordSubmit}>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter admin password"
-                    />
-                    <button type="submit">Submit</button>
-                  </form>
-                )}
-              </>
-            )}
           </div>
         </div>
       </div>

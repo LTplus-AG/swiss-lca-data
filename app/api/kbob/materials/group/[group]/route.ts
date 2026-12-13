@@ -1,12 +1,19 @@
 import { NextResponse } from "next/server";
-import { getMaterialsByGroup } from "@/lib/kbob-service";
+import { loadMaterials } from "@/api/kbob/lib/materials";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
 export async function GET(
   request: Request,
-  { params }: { params: { group: string } }
+  { params }: { params: Promise<{ group: string }> }
 ) {
   try {
-    const materials = await getMaterialsByGroup(params.group);
+    const { searchParams } = new URL(request.url);
+    const version = searchParams.get("version");
+    const loaded = await loadMaterials(version);
+    const group = safeDecode((await params).group).toLowerCase();
+    const materials = loaded.materials.filter(
+      (m) => m.group.toLowerCase() === group
+    );
 
     return NextResponse.json({
       success: true,
@@ -14,14 +21,14 @@ export async function GET(
       count: materials.length,
     });
   } catch (error) {
-    console.error("Failed to fetch materials by group:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch materials by group",
-        materials: [],
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
+  }
+}
+
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
 }

@@ -1,45 +1,40 @@
 import { NextResponse } from "next/server";
-import { kv } from "@vercel/kv";
-import { 
-  KBOB_VERSIONS_KEY, 
-  KBOB_CURRENT_VERSION_KEY, 
-  KBOB_PENDING_VERSION_KEY 
-} from "../lib/storage";
+import { kbob } from "@/lib/kbob";
+import { errorResponse } from "@/api/kbob/lib/respond";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
+/**
+ * Published KBOB versions, newest first, one entry per label. Shape unchanged for existing consumers:
+ * { success, versions: [{ version, publishDate, date, materialsCount, ingestedAt, isCurrent }], currentVersion,
+ *   pendingVersion: { version, publishDate, url, filename, timestamp, materialsCount } | null }
+ */
 export async function GET() {
   try {
-    // Get version information
-    const [versions, currentVersion, pendingVersion] = await Promise.all([
-      kv.get<any[]>(KBOB_VERSIONS_KEY),
-      kv.get<string>(KBOB_CURRENT_VERSION_KEY),
-      kv.get<any>(KBOB_PENDING_VERSION_KEY),
-    ]);
-
+    const { current, versions, pending } = await kbob().published();
     return NextResponse.json({
       success: true,
-      versions: versions || [],
-      currentVersion,
-      pendingVersion: pendingVersion
+      versions: versions.map((v) => ({
+        version: v.version,
+        publishDate: v.publishedAt,
+        date: v.ingestedAt,
+        materialsCount: v.materialsCount,
+        ingestedAt: v.ingestedAt,
+        isCurrent: v.id === current?.id,
+      })),
+      currentVersion: current?.version ?? null,
+      pendingVersion: pending
         ? {
-            version: pendingVersion.version,
-            publishDate: pendingVersion.publishDate,
-            url: pendingVersion.url,
-            filename: pendingVersion.filename,
-            timestamp: pendingVersion.timestamp,
-            materialsCount: pendingVersion.materialsCount,
+            version: pending.version,
+            publishDate: pending.publishedAt,
+            url: pending.sourceUrl,
+            filename: pending.sourceUrl.split("/").pop(),
+            timestamp: pending.ingestedAt,
+            materialsCount: pending.materialsCount,
           }
         : null,
     });
   } catch (error) {
-    console.error("Error fetching KBOB versions:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
-      },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }
