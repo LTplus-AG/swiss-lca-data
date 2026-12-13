@@ -8,7 +8,7 @@ const ITEMS_PER_PAGE = 50;
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get("page") || "1", 10);
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
     const found = searchMaterials((await loadMaterials()).materials, searchParams.get("search") || "");
     const start = (page - 1) * ITEMS_PER_PAGE;
     return NextResponse.json({

@@ -9,7 +9,9 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
 
   it("reads the version the file declares", () => {
     expect(version).toBe("9.0");
-    expect(parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = "KBOB / ecobau / IPB  2009/1:2022, Version 6"))).version).toBe("6.0");
+    const declaring = (title: string) => parseKbobWorkbook(mutateV9((rows) => void (rows[0][15] = title))).version;
+    expect(declaring("KBOB / ecobau / IPB  2009/1:2022, Version 6")).toBe("6.0");
+    expect(declaring("KBOB/ecobau-Liste 2022, Version 9.0.1")).toBe("9.0.1");
   });
 
   it("reads every material row once", () => {
@@ -141,6 +143,12 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
       rows.splice(rows.findIndex((r) => String(r[0]) === "02" && !r[1]), 1);
     });
     expect(() => parseKbobWorkbook(noMasonryHeading)).toThrow(/02\.001 .* under group 01/);
+  });
+
+  it("skips a material row without an ID and says so", () => {
+    const { materials, warnings } = parseKbobWorkbook(mutateV9((rows) => void (rows.find((r) => r[0] === "02.002.01")![0] = null)));
+    expect(materials).toHaveLength(351);
+    expect(warnings.some((w) => w.startsWith("no id Kalksandstein, FBB: no ID"))).toBe(true);
   });
 
   it("fails without the material sheet", () => {

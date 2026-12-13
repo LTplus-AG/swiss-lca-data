@@ -74,6 +74,12 @@ describe("KBOB update path", () => {
     expect(events.map((e) => e.kind)).toEqual(["failed"]);
   });
 
+  it("accepts a declared version written differently from the page label", async () => {
+    const declares82 = mutateV9((rows) => void (rows[0][15] = "KBOB / ecobau / IPB  2009/1:2022, Version 8.2"));
+    const { pipeline } = setup({ [V802_URL]: declares82 });
+    expect((await pipeline.ingestVersion("8.02")).record.version).toBe("8.02");
+  });
+
   it("still reminds about pending records when the newest file is broken", async () => {
     await ctx.pipeline.check(); // 9.0 pending
     const broken = setup({ [V9_URL]: "<html>not an xlsx</html>" }, ctx.dir);

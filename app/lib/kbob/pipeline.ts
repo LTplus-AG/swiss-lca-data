@@ -117,7 +117,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
 
     const { version, materials, legacy, warnings } = parseKbobWorkbook(bytes);
     // The link text names the label; the file must agree, or the wrong release goes out under it.
-    if (version !== publication.version) {
+    if (compareVersions(version, publication.version) !== 0) {
       throw new Error(`${publication.url} declares version ${version} but KBOB has it listed as ${publication.version}.`);
     }
     if (materials.length < MIN_MATERIALS) {
