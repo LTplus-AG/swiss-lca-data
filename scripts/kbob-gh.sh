@@ -47,7 +47,7 @@ call() {
 # every open issue rather than searching: the search index lags, and a miss would open a duplicate.
 issue_for() {
   gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" \
-    --jq ".[] | select(.title == \"KBOB $1 waits for approval\") | .number"
+    --jq ".[] | select(.pull_request == null and .title == \"KBOB $1 waits for approval\") | .number"
 }
 
 # A record id names one stored file, e.g. 9.0-9ae2dfecbbc1. Anything else is refused before it is sent.
