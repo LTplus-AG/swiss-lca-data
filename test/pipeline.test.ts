@@ -1,6 +1,6 @@
 import { readdirSync, writeFileSync } from "fs";
 import path from "path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent } from "@/lib/kbob";
 import { decideFromSlack } from "@/lib/kbob/slack";
 import { fakeFetch, PAGE, redirectTo, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
@@ -293,6 +293,22 @@ describe("KBOB update path", () => {
     );
     expect(await pendingVersions(ctx.pipeline)).toEqual(["9.0"]);
     await expect(down.approve(record.id, { current: "unless-older" })).rejects.toBeInstanceOf(KbobUnreachableError);
+  });
+
+  it("keeps a changed KBOB page an internal error during a Slack approve, not 'unreachable'", async () => {
+    await ctx.pipeline.approve((await ctx.pipeline.check()).record.id);
+    const { record } = await setupServing(V9_REUPLOAD).check();
+    const redesigned = setup({ [KBOB_PAGE_URL]: "<html>new layout</html>" }, ctx.dir).pipeline;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect((await decideFromSlack(redesigned, record.id, true, "ana")).text).toMatch(/internal error/);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("reports KBOB being down as KbobUnreachableError from the daily check", async () => {
+    const down = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) });
+    await expect(down.pipeline.check()).rejects.toBeInstanceOf(KbobUnreachableError);
   });
 
   it("gives up waiting for the decision lock early enough to fit one decision in the Slack route's 60 s", async () => {

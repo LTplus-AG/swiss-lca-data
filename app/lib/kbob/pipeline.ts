@@ -69,23 +69,27 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
   const http = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
 
-  // A stalled download must fail (and reach Slack) before the 60 s function limit.
-  async function get(url: string, signal = AbortSignal.timeout(20_000)) {
+  /**
+   * The body of a KBOB URL. A network failure, timeout or error status is a KbobUnreachableError;
+   * a URL off KBOB's site or a redirect loop is a plain Error. The 20 s default makes a stalled
+   * download fail (and reach Slack) before the 60 s function limit.
+   */
+  async function get(url: string, signal = AbortSignal.timeout(20_000)): Promise<Uint8Array> {
     // Redirects are followed by hand, so each hop is checked before it is requested.
     for (let hops = 0, target = url; ; hops++) {
       if (new URL(target).origin !== KBOB_ORIGIN) throw new Error(`Refusing ${target}: KBOB files must come from ${KBOB_ORIGIN}.`);
-      const res = await http(target, { headers: { "User-Agent": USER_AGENT }, redirect: "manual", signal });
+      const res = await reach(target, () => http(target, { headers: { "User-Agent": USER_AGENT }, redirect: "manual", signal }));
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
-      if (!location && res.ok) return res;
-      await res.body?.cancel(); // frees the connection
-      if (!location) throw new Error(`GET ${target} returned ${res.status}`);
+      if (!location && res.ok) return new Uint8Array(await reach(target, () => res.arrayBuffer()));
+      await res.body?.cancel().catch(() => {}); // frees the connection
+      if (!location) throw new KbobUnreachableError(`GET ${target} returned ${res.status}`);
       if (hops === MAX_REDIRECTS) throw new Error(`GET ${url} took more than ${MAX_REDIRECTS} redirects.`);
       target = new URL(location, target).toString();
     }
   }
 
   async function download(url: string, signal?: AbortSignal) {
-    const bytes = new Uint8Array(await (await get(url, signal)).arrayBuffer());
+    const bytes = await get(url, signal);
     return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
 
@@ -101,15 +105,15 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       const publication = await publicationFor(version, signal);
       return publication && (await download(publication.url, signal)).sha256;
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new KbobUnreachableError(`could not check which file KBOB serves under ${version} (${reason}). Try again.`, {
+      if (!(error instanceof KbobUnreachableError)) throw error;
+      throw new KbobUnreachableError(`could not check which file KBOB serves under ${version} (${error.message}). Try again.`, {
         cause: error,
       });
     }
   }
 
   async function listPublications(signal?: AbortSignal): Promise<Publication[]> {
-    const publications = findPublications(await (await get(KBOB_PAGE_URL, signal)).text());
+    const publications = findPublications(new TextDecoder().decode(await get(KBOB_PAGE_URL, signal)));
     if (publications.length === 0) throw new Error(`No KBOB xlsx links found on ${KBOB_PAGE_URL}. Has the page changed?`);
     return publications;
   }
@@ -365,6 +369,15 @@ function stored<T>(record: VersionRecord, file: T | null): T {
 
 function newest(versions: VersionRecord[], status: VersionRecord["status"]) {
   return versions.filter((v) => v.status === status).sort(compareRecords).at(-1) ?? null;
+}
+
+/** Runs a request step, turning a network failure or timeout into KbobUnreachableError. */
+async function reach<T>(url: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw new KbobUnreachableError(`GET ${url} failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
 }
 
 /** Records ordered by label, then by ingest time within a label. */
