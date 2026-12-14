@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "@/lib/kbob";
 import { fakeFetch, mutateV9, PAGE, redirectTo, reupload, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
+import { recordId } from "@/lib/kbob/store";
 
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
@@ -223,7 +224,7 @@ describe("KBOB update path", () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id);
     // A revision-1 record of the same file was left pending, e.g. stored before the parser fix.
-    const stale = { ...record, id: "9.0-9ae2dfecbbc1", status: "pending" as const };
+    const stale = { ...record, id: recordId(record.version, record.sha256, 1), status: "pending" as const };
     writeFileSync(path.join(ctx.dir, "records", `${stale.id}.json`), JSON.stringify(stale));
     // KBOB is unreachable: the decision does not depend on it, so it is not asked.
     const offline = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;

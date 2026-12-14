@@ -364,7 +364,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * older than current's, so a backfill never replaces current.
      *
      * Which file answers for a label (label reads, after current moves on):
-     * - `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
+     * - `"unless-older"` never lets an earlier parser revision of a file that has an approved later revision take
+     *   the label or become current; that is decided from the stored records alone.
+     * - Otherwise `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
      *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
      *   becomes current only if nothing is current and no other approved file holds the label.
      * - Otherwise (other modes, which never ask KBOB, or a label KBOB no longer lists), a record
@@ -399,7 +401,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const revisionGap = (h: VersionRecord) => (h.sha256 === found.sha256 ? parserRevisionOf(h.id) - parserRevisionOf(found.id) : NaN);
         // An earlier parser revision of a file never takes the label or current back from a later one in the job,
         // whatever KBOB serves, so KBOB is not asked.
-        const outdated = unlessOlder && holders.some((h) => revisionGap(h) > 0);
+        const outdated = unlessOlder && sameLabel.some((v) => v.status === "approved" && revisionGap(v) > 0);
         const askKbob = unlessOlder && sameLabel.length > 0 && !outdated;
         const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
         const replaced = served !== null && served !== found.sha256;
