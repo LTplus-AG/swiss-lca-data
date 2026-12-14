@@ -2,7 +2,7 @@ import { createHash } from "crypto";
 import { compareMaterials, type DatasetChanges } from "./changes";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
 import { compareVersions, findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
-import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
+import { parserRevisionOf, recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
 import { PARSER_REVISION, parseKbobWorkbook } from "./workbook";
 
 export type KbobEvent =
@@ -403,7 +403,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
         // the current record keeps what it had.
-        const labelsFile = served !== null ? !replaced : (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
+        // A later parser revision of the same file takes the label from the earlier ones.
+        const reread = labelHeld && holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id));
+        const labelsFile =
+          served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // The other approved files under its label are its past. One write in KV (MULTI) with the
         // approval: a failure leaves the record pending, so the job can be re-run. fileStore writes

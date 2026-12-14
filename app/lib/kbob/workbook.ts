@@ -329,14 +329,19 @@ const BASIS: Record<string, string> = { kg: "kg/m3", m3: "kg/m3", m2: "kg/m2", m
 
 /**
  * The density unit follows the declared unit: m2 rows are per m2, m rows per linear metre,
- * kg and m3 rows per m3. A group heading may list a second basis ("kg/m3; kg/m2"); its kg rows
- * use that one for small values (see MIXED). Pieces (Stk) and unknown units get none.
+ * kg and m3 rows per m3. A group heading may list another basis ("kg/m2", "kg/m3; kg/lm"); its
+ * kg rows use that one for small values (see MIXED). Pieces (Stk) and unknown units get none.
  */
 function densityUnit(groupUnits: string[], declaredUnit: string | null, d: Density, where: string, warnings: string[]): string | null {
   const basis = declaredUnit ? (BASIS[declaredUnit] ?? null) : null;
-  // Mixed only when the heading lists kg/m3 and one other basis.
-  const second = groupUnits.length === 2 && groupUnits.includes("kg/m3") ? groupUnits.find((u) => u !== "kg/m3") : undefined;
-  if (declaredUnit !== "kg" || !second || d.min === null || d.max === null) return basis;
+  if (declaredUnit !== "kg" || d.min === null || d.max === null) return basis;
+  const others = groupUnits.filter((u) => u !== "kg/m3");
+  if (others.length > 1) {
+    warnings.push(`${where}: the group lists ${groupUnits.join(", ")}, so ${d.raw} per kg has no single unit; stored without one.`);
+    return null;
+  }
+  const second = others[0];
+  if (!second) return basis;
   const of = (v: number) => (v <= MIXED.perArea ? second : v >= MIXED.perVolume ? basis : null);
   const unit = of(d.min);
   if (unit === null || of(d.max) !== unit) {

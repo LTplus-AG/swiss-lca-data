@@ -24,12 +24,10 @@ export type LcaMaterial = {
 export type LcaDatasetDocument = {
   schema: typeof LCADATA_SCHEMA;
   source: "kbob";
-  /** Edition key, as the client asked for it: KBOB's label ("9.0") or the long form ("2009-1-2022-v9.0"). */
+  /** The long edition key, e.g. "2009-1-2022-v9.0", whatever key the client asked with. */
   version: string;
   /** KBOB's own label, e.g. "9.0". */
   kbobVersion: string;
-  /** The long edition key, e.g. "2009-1-2022-v9.0". */
-  edition: string;
   attribution: string;
   terms: string;
   /** Rows left out because they lack a supported unit, a name, a group or a factor. */
@@ -43,16 +41,13 @@ export type LcaDatasetDocument = {
  */
 const EDITION_PREFIX = "2009-1-2022-v";
 
-/**
- * The KBOB label an edition key names: "2009-1-2022-v9.0" and "9.0" give "9.0". Null for anything
- * else, "9" included: the document echoes the key, so only canonical keys are accepted.
- */
+/** The KBOB label an edition key names: "2009-1-2022-v9.0" and "9.0" give "9.0". Null for anything else. */
 export function kbobLabel(key: string): string | null {
   const label = key.startsWith(EDITION_PREFIX) ? key.slice(EDITION_PREFIX.length) : key;
   return /^\d+(\.\d+)*$/.test(label) && normalizeVersion(label) === label ? label : null;
 }
 
-export const editionKey = (label: string) => `${EDITION_PREFIX}${label}`;
+const editionKey = (label: string) => `${EDITION_PREFIX}${label}`;
 
 const TERMS_URL = "https://www.lcadata.ch/terms";
 
@@ -63,7 +58,7 @@ const MASS_UNITS: Record<string, MassPer["unit"]> = { "kg/m3": "kg/m3", "kg/m2":
  * `legacy[i]` is `dataset.materials[i]` (the parser writes them together); it carries the
  * primary energy totals that v1 does not split out.
  */
-export function toLcaDataset(dataset: KbobDataset, legacy: LegacyMaterial[], requested: string): LcaDatasetDocument {
+export function toLcaDataset(dataset: KbobDataset, legacy: LegacyMaterial[]): LcaDatasetDocument {
   if (legacy.length !== dataset.materials.length) {
     throw new Error(`Stored files for ${dataset.source.version} disagree: ${dataset.materials.length} materials, ${legacy.length} legacy rows.`);
   }
@@ -103,9 +98,8 @@ export function toLcaDataset(dataset: KbobDataset, legacy: LegacyMaterial[], req
   return {
     schema: LCADATA_SCHEMA,
     source: "kbob",
-    version: requested,
+    version: editionKey(label),
     kbobVersion: label,
-    edition: editionKey(label),
     attribution: attribution(dataset),
     terms: TERMS_URL,
     excluded,

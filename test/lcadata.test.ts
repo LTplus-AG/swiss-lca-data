@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { V9, V9_URL } from "./fixtures";
 import type { KbobDataset } from "@/lib/kbob/dataset";
-import { editionKey, kbobLabel, toLcaDataset } from "@/lib/kbob/lcadata";
+import { kbobLabel, toLcaDataset } from "@/lib/kbob/lcadata";
 import { parseKbobWorkbook } from "@/lib/kbob/workbook";
 
 const parsed = parseKbobWorkbook(new Uint8Array(V9));
@@ -11,11 +11,11 @@ const dataset = {
 } as KbobDataset;
 
 describe("toLcaDataset on V9.0", () => {
-  const doc = toLcaDataset(dataset, parsed.legacy, "9.0");
+  const doc = toLcaDataset(dataset, parsed.legacy);
   const byCode = new Map(doc.materials.map((m) => [m.code, m]));
 
-  it("carries the edition both ways, the attribution and the terms", () => {
-    expect(doc).toMatchObject({ schema: "lcadata/dataset@1", source: "kbob", version: "9.0", kbobVersion: "9.0", edition: "2009-1-2022-v9.0" });
+  it("carries the long edition key, KBOB's label, the attribution and the terms", () => {
+    expect(doc).toMatchObject({ schema: "lcadata/dataset@1", source: "kbob", version: "2009-1-2022-v9.0", kbobVersion: "9.0" });
     expect(doc.attribution).toBe(
       `KBOB, ecobau, IPB: Ökobilanzdaten im Baubereich (Version 9.0). Baumaterialien. Source: ${V9_URL}. Served by lcadata.ch (https://www.lcadata.ch/terms).`,
     );
@@ -47,8 +47,8 @@ describe("toLcaDataset on V9.0", () => {
   });
 
   it("refuses stored files that disagree", () => {
-    expect(() => toLcaDataset(dataset, parsed.legacy.slice(1), "9.0")).toThrow(/disagree/);
-    expect(() => toLcaDataset(dataset, [...parsed.legacy].reverse(), "9.0")).toThrow(/disagree at row 0/);
+    expect(() => toLcaDataset(dataset, parsed.legacy.slice(1))).toThrow(/disagree/);
+    expect(() => toLcaDataset(dataset, [...parsed.legacy].reverse())).toThrow(/disagree at row 0/);
   });
 });
 
@@ -58,6 +58,5 @@ describe("edition keys", () => {
     expect(kbobLabel("2009-1-2022-v9.0")).toBe("9.0");
     expect(kbobLabel("2009-1-2022-v8.02")).toBe("8.02");
     for (const bad of ["9", "2009-1-2022-v9", "v9.0", "2009-1-2022-v", "latest", "9.0-9ae2dfecbbc1", "../9.0"]) expect(kbobLabel(bad)).toBeNull();
-    expect(editionKey("9.0")).toBe("2009-1-2022-v9.0");
   });
 });

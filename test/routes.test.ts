@@ -94,12 +94,12 @@ describe("GET /api/kbob/datasets/<key>", () => {
   };
 
   it("serves 9.0 under its label, its long key, current and latest", async () => {
-    for (const [key, version] of [["9.0", "9.0"], ["2009-1-2022-v9.0", "2009-1-2022-v9.0"], ["current", "2009-1-2022-v9.0"], ["latest", "2009-1-2022-v9.0"]]) {
+    for (const key of ["9.0", "2009-1-2022-v9.0", "current", "latest"]) {
       const res = await fetchDoc(key);
       expect(res.status).toBe(200);
       expect(res.headers.get("cache-control")).toMatch(/public, max-age=\d+/);
       const doc = await res.json();
-      expect(doc).toMatchObject({ schema: "lcadata/dataset@1", source: "kbob", version, kbobVersion: "9.0", edition: "2009-1-2022-v9.0" });
+      expect(doc).toMatchObject({ schema: "lcadata/dataset@1", source: "kbob", version: "2009-1-2022-v9.0", kbobVersion: "9.0" });
       expect(doc.materials).toHaveLength(346);
       expect(doc.attribution).toMatch(/^KBOB, ecobau, IPB: .*Version 9\.0.*lcadata\.ch/);
     }
@@ -111,17 +111,22 @@ describe("GET /api/kbob/datasets/<key>", () => {
     const res = await fetchDoc("9.0", { "if-none-match": `"other", ${etag}` });
     expect(res.status).toBe(304);
     expect(res.headers.get("etag")).toBe(etag);
-    expect((await fetchDoc("2009-1-2022-v9.0")).headers.get("etag")).not.toBe(etag); // version differs
+    expect((await fetchDoc("2009-1-2022-v9.0")).headers.get("etag")).toBe(etag); // same document
   });
 
   it("refuses a record stored by an older parser revision", async () => {
     const { fileStore } = await import("@/lib/kbob");
     const store = fileStore(storeDir);
     const [approved] = (await store.snapshot()).records;
-    await store.addRecord({ ...approved, id: "8.0-000000000000", version: "8.0", status: "approved" });
-    const res = await fetchDoc("8.0");
-    expect(res.status).toBe(503);
-    expect((await res.json()).error).toMatch(/older parser.*8\.0-000000000000/);
+    const old = { ...approved, id: "8.0-000000000000", version: "8.0", status: "approved" as const };
+    await store.addRecord(old);
+    try {
+      const res = await fetchDoc("8.0");
+      expect(res.status).toBe(503);
+      expect((await res.json()).error).toMatch(/older parser.*8\.0-000000000000/);
+    } finally {
+      await store.putRecord({ ...old, status: "rejected" });
+    }
   });
 
   it("answers 404 for an unknown or malformed key", async () => {

@@ -189,6 +189,23 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.check()).status).toBe("up-to-date");
   });
 
+  it("lets a re-read of an older label take the label when approved without becoming current", async () => {
+    const { record } = await ctx.pipeline.check();
+    const records = path.join(ctx.dir, "records");
+    const old = { ...record, id: "9.0-9ae2dfecbbc1", status: "approved" as const };
+    rmSync(path.join(records, `${record.id}.json`));
+    writeFileSync(path.join(records, `${old.id}.json`), JSON.stringify(old));
+    // Something else is current; the re-read 9.0 is approved as a backfill.
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+    const again = await ctx.pipeline.check();
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: "none" }));
+    expect(await ctx.pipeline.approve(again.record.id, { current: false })).toMatchObject({ current: false, superseded: false });
+    const state = await ctx.pipeline.getState();
+    expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
+    expect((await ctx.pipeline.getDataset("9.0"))).not.toBeNull();
+    expect((await ctx.pipeline.getStoredFiles("9.0"))!.record.id).toBe(record.id);
+  });
+
   it("lets the approval job act only on pending records", async () => {
     const { record } = await ctx.pipeline.check();
     await ctx.pipeline.approve(record.id, { onlyPending: true });
