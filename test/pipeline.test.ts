@@ -235,6 +235,21 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
   });
 
+  it("never lets an earlier revision reclaim a label from a superseded later revision, and leaves a current one alone", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    await ctx.pipeline.check(); // stores r2 as pending again
+    await ctx.pipeline.approve(record.id, { current: false }); // r2 approved but superseded, r1 current
+    expect((await ctx.pipeline.getState()).versions.find((v) => v.id === record.id)).toMatchObject({ superseded: true });
+    // Re-approving the current r1 in the job keeps it current and labelled.
+    expect(await ctx.pipeline.approve(old.id, { current: "unless-older" })).toMatchObject({ current: true, superseded: false });
+    // Once r1 is no longer current, the job cannot bring it back.
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: record.id }));
+    const offline = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+    expect(await offline.approve(old.id, { current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect((await offline.getState()).current?.id).toBe(record.id);
+  });
+
   it("leaves the label with a current older revision when the re-read is approved without becoming current", async () => {
     const { record } = await ctx.pipeline.check();
     const old = storeAsRevisionOne(record);

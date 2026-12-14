@@ -401,7 +401,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const revisionGap = (h: VersionRecord) => (h.sha256 === found.sha256 ? parserRevisionOf(h.id) - parserRevisionOf(found.id) : NaN);
         // An earlier parser revision of a file never takes the label or current back from a later one in the job,
         // whatever KBOB serves, so KBOB is not asked.
-        const outdated = unlessOlder && sameLabel.some((v) => v.status === "approved" && revisionGap(v) > 0);
+        // A current record keeps what it had.
+        const outdated = unlessOlder && found.id !== state.current?.id && sameLabel.some((v) => v.status === "approved" && revisionGap(v) > 0);
         const askKbob = unlessOlder && sameLabel.length > 0 && !outdated;
         const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
         const replaced = served !== null && served !== found.sha256;
