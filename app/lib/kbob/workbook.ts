@@ -334,7 +334,8 @@ const BASIS: Record<string, string> = { kg: "kg/m3", m3: "kg/m3", m2: "kg/m2", m
  */
 function densityUnit(groupUnits: string[], declaredUnit: string | null, d: Density, where: string, warnings: string[]): string | null {
   const basis = declaredUnit ? (BASIS[declaredUnit] ?? null) : null;
-  const second = groupUnits.find((u) => u !== "kg/m3");
+  // Mixed only when the heading lists kg/m3 and one other basis.
+  const second = groupUnits.length === 2 && groupUnits.includes("kg/m3") ? groupUnits.find((u) => u !== "kg/m3") : undefined;
   if (declaredUnit !== "kg" || !second || d.min === null || d.max === null) return basis;
   const of = (v: number) => (v <= MIXED.perArea ? second : v >= MIXED.perVolume ? basis : null);
   const unit = of(d.min);
@@ -370,7 +371,7 @@ export function stripFootnoteMarks(sheet: XLSX.WorkSheet, cols: number[]) {
 /** The runs of a SheetJS rich-text cell (`cell.r`, the raw <r> XML), or null when it has none. */
 function richRuns(xml: string): { text: string; sup: boolean }[] | null {
   const runs = [...xml.matchAll(/<r>([\s\S]*?)<\/r>/g)].map(([, run]) => ({
-    sup: /<vertAlign\s+val="superscript"\s*\/>/.test(run),
+    sup: /<vertAlign\s+val=["']superscript["']\s*\/>/.test(run),
     text: [...run.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(([, t]) => decodeXml(t)).join(""),
   }));
   return runs.length ? runs : null;

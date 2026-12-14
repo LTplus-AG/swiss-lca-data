@@ -114,8 +114,18 @@ describe("GET /api/kbob/datasets/<key>", () => {
     expect((await fetchDoc("2009-1-2022-v9.0")).headers.get("etag")).not.toBe(etag); // version differs
   });
 
+  it("refuses a record stored by an older parser revision", async () => {
+    const { fileStore } = await import("@/lib/kbob");
+    const store = fileStore(storeDir);
+    const [approved] = (await store.snapshot()).records;
+    await store.addRecord({ ...approved, id: "8.0-000000000000", version: "8.0", status: "approved" });
+    const res = await fetchDoc("8.0");
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/older parser.*8\.0-000000000000/);
+  });
+
   it("answers 404 for an unknown or malformed key", async () => {
-    for (const key of ["7.0", "2009-1-2022-v7.0", "nonsense", "9.0-9ae2dfecbbc1"]) expect((await fetchDoc(key)).status).toBe(404);
+    for (const key of ["7.0", "2009-1-2022-v7.0", "9", "nonsense", "9.0-9ae2dfecbbc1"]) expect((await fetchDoc(key)).status).toBe(404);
   });
 });
 

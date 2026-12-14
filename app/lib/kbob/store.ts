@@ -64,6 +64,11 @@ const LOCK_TTL_S = 90;
 
 const fileStem = (version: string, sha256: string) => `${version}-${sha256.slice(0, 12)}`;
 
+/** The parser revision a record id names: 1 for ids without a `-r<n>` suffix. */
+export function parserRevisionOf(id: string): number {
+  return Number(/-r(\d+)$/.exec(id)?.[1] ?? 1);
+}
+
 /** Revision 1 records keep their original ids; later parser revisions add `-r<n>` (see PARSER_REVISION). */
 export function recordId(version: string, sha256: string, parserRevision: number) {
   return `${fileStem(version, sha256)}${parserRevision > 1 ? `-r${parserRevision}` : ""}`;

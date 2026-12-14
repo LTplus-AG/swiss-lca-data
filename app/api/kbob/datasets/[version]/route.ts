@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { kbob, UnknownVersionError, type KbobDataset, type LegacyMaterial } from "@/lib/kbob";
+import { kbob, PARSER_REVISION, parserRevisionOf, UnknownVersionError, type KbobDataset, type LegacyMaterial } from "@/lib/kbob";
 import { editionKey, kbobLabel, toLcaDataset } from "@/lib/kbob/lcadata";
 import { errorResponse } from "@/api/kbob/lib/respond";
 
@@ -23,6 +23,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
     const files = await kbob().getStoredFiles(label);
     // As loadMaterials: no current version is a fault (500), never an answer clients might cache.
     if (!files) throw latest ? new Error("No approved KBOB version is current yet.") : new UnknownVersionError(key);
+    // Older parser revisions stored wrong density units and footnote marks in names. Serve nothing
+    // rather than that; the file needs re-ingesting and approving (README "Dataset documents").
+    if (parserRevisionOf(files.record.id) < PARSER_REVISION) {
+      return Response.json(
+        { success: false, error: `KBOB ${files.dataset.source.version} was read by an older parser and awaits re-ingest (${files.record.id}).` },
+        { status: 503, headers: { "Retry-After": "3600" } },
+      );
+    }
     const { body, etag } = built(files, latest ? editionKey(files.dataset.source.version) : key);
     const headers = { ETag: etag, "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" };
     if (request.headers.get("if-none-match")?.split(/\s*,\s*/).includes(etag)) return new Response(null, { status: 304, headers });

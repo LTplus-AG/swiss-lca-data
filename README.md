@@ -86,6 +86,8 @@ This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegen
 
 `GET /api/kbob/datasets/<key>` serves one KBOB edition as a `lcadata/dataset@1` document, the shape `@ifc-lite/lca` reads with `parseDataset`. `<key>` is a KBOB label (`9.0`), the long edition key (`2009-1-2022-v9.0`, that is `2009-1-2022-v` plus the label), or `current` / `latest`. The document's `version` echoes an explicit key as asked and is the long key for current; `kbobVersion` and `edition` give both forms. Rows without a supported unit or a complete set of factors are left out and listed in `excluded` (6 in 9.0). It carries the `attribution` clients must show; see [/terms](https://www.lcadata.ch/terms). Responses have an ETag and are cacheable for minutes, not forever: a label can be re-published.
 
+Only records read by the current `PARSER_REVISION` are served; an older record answers 503 until its file is re-ingested and approved. The daily check does that for KBOB's newest file. For older labels: `npm run kbob -- ingest 8.02 && npm run kbob -- approve 8.02 --not-current`.
+
 Check it against `@ifc-lite/lca`'s bundled file: `npm run kbob:parity -- <kbob-2009-1-2022-v9.0.json> [<document URL>]` (without a URL it builds the document from `test/fixtures/kbob-v9.0.xlsx`).
 
 ## KBOB Data Ingestion

@@ -57,8 +57,7 @@ describe("edition keys", () => {
     expect(kbobLabel("9.0")).toBe("9.0");
     expect(kbobLabel("2009-1-2022-v9.0")).toBe("9.0");
     expect(kbobLabel("2009-1-2022-v8.02")).toBe("8.02");
-    expect(kbobLabel("9")).toBe("9.0");
-    for (const bad of ["v9.0", "2009-1-2022-v", "latest", "9.0-9ae2dfecbbc1", "../9.0"]) expect(kbobLabel(bad)).toBeNull();
+    for (const bad of ["9", "2009-1-2022-v9", "v9.0", "2009-1-2022-v", "latest", "9.0-9ae2dfecbbc1", "../9.0"]) expect(kbobLabel(bad)).toBeNull();
     expect(editionKey("9.0")).toBe("2009-1-2022-v9.0");
   });
 });

@@ -43,10 +43,13 @@ export type LcaDatasetDocument = {
  */
 const EDITION_PREFIX = "2009-1-2022-v";
 
-/** The KBOB label an edition key names: "2009-1-2022-v9.0", "9.0" and "9" give "9.0". Null for anything else. */
+/**
+ * The KBOB label an edition key names: "2009-1-2022-v9.0" and "9.0" give "9.0". Null for anything
+ * else, "9" included: the document echoes the key, so only canonical keys are accepted.
+ */
 export function kbobLabel(key: string): string | null {
   const label = key.startsWith(EDITION_PREFIX) ? key.slice(EDITION_PREFIX.length) : key;
-  return /^\d+(\.\d+)*$/.test(label) ? normalizeVersion(label) : null;
+  return /^\d+(\.\d+)*$/.test(label) && normalizeVersion(label) === label ? label : null;
 }
 
 export const editionKey = (label: string) => `${EDITION_PREFIX}${label}`;
@@ -78,7 +81,7 @@ export function toLcaDataset(dataset: KbobDataset, legacy: LegacyMaterial[], req
     };
     const unit = m.unit ? UNITS[m.unit] : undefined;
     const complete = Object.values(impacts).every((x) => x !== null);
-    if (!unit || !complete || !m.name.de || !m.name.fr || !m.group.name.de || !m.group.name.fr) {
+    if (!m.kbobId || !unit || !complete || !m.name.de || !m.name.fr || !m.group.name.de || !m.group.name.fr) {
       excluded.push(`${m.kbobId} ${m.name.de}`.trim());
       return;
     }
