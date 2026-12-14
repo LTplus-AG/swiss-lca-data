@@ -35,6 +35,8 @@ async function main() {
   const byCode = new Map(served.materials.map((m) => [m.code, m]));
   const problems: string[] = [];
   if (served.schema !== reference.schema) problems.push(`schema ${served.schema} != ${reference.schema}`);
+  if (served.version !== reference.version) problems.push(`version ${served.version} != ${reference.version}`);
+  if (byCode.size !== served.materials.length) problems.push(`served ${served.materials.length - byCode.size} duplicate codes`);
   for (const ref of reference.materials) {
     const got = byCode.get(ref.code);
     if (!got) {

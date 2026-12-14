@@ -401,10 +401,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // Holders that are only earlier parser revisions of this same file do not block it.
         const sameFileOlder = labelHeld && holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id));
         const blocked = labelHeld && !sameFileOlder;
+        // An earlier parser revision of a file never takes the label or current back from a later one in the job.
+        const outdated = unlessOlder && holders.some((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) > parserRevisionOf(found.id));
         // Unless KBOB serves this file, a held label blocks "unless-older" (earlier revisions of this file do not count
         // when KBOB lists no file for the label). A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
-          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !blocked)
+          ? !outdated && notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !blocked)
           : options.current !== false;
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
@@ -413,7 +415,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // them is current and stays current: a current record keeps what it had.
         const reread = sameFileOlder && (makeCurrent || !holders.some((h) => h.id === state.current?.id));
         const labelsFile =
-          served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
+          outdated ? false : served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // The other approved files under its label are its past. One write in KV (MULTI) with the
         // approval: a failure leaves the record pending, so the job can be re-run. fileStore writes

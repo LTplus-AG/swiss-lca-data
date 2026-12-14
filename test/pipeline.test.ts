@@ -219,6 +219,19 @@ describe("KBOB update path", () => {
     expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
   });
 
+  it("never lets a pending earlier revision take the label back from an approved re-read", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id);
+    // A revision-1 record of the same file was left pending, e.g. stored before the parser fix.
+    const stale = { ...record, id: "9.0-9ae2dfecbbc1", status: "pending" as const };
+    writeFileSync(path.join(ctx.dir, "records", `${stale.id}.json`), JSON.stringify(stale));
+    expect(await ctx.pipeline.approve(stale.id, { ...job, expectCurrent: record.id })).toMatchObject({ current: false, superseded: true });
+    const state = await ctx.pipeline.getState();
+    expect(state.current?.id).toBe(record.id);
+    expect(state.versions.find((v) => v.id === record.id)?.superseded).toBeUndefined();
+    expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
+  });
+
   it("leaves the label with a current older revision when the re-read is approved without becoming current", async () => {
     const { record } = await ctx.pipeline.check();
     const old = storeAsRevisionOne(record);
