@@ -50,9 +50,10 @@ issue_for() {
     --jq ".[] | select(.pull_request == null and .title == \"KBOB $1 waits for approval\") | .number"
 }
 
-# A record id names one stored file, e.g. 9.0-9ae2dfecbbc1. Anything else is refused before it is sent.
+# A record id names one stored file, e.g. 9.0-9ae2dfecbbc1 or 9.0-9ae2dfecbbc1-r2 (a later parser revision).
+# Anything else is refused before it is sent.
 record_id() {
-  [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)*-[0-9a-f]{12}$ ]] || { error "Not a KBOB record id: '${1:-}'"; exit 2; }
+  [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)*-[0-9a-f]{12}(-r[0-9]+)?$ ]] || { error "Not a KBOB record id: '${1:-}'"; exit 2; }
   echo "$1"
 }
 
@@ -85,7 +86,7 @@ case "${1:-}" in
         | gsub("<"; "%3C") | gsub(">"; "%3E") | gsub("\\["; "%5B") | gsub("\\]"; "%5D") | gsub("`"; "%60") | gsub("\""; "%22");
       def next:
         {"new-version": "New KBOB release. Approve the **approve** job to publish it and make it current.",
-         "source-changed": "KBOB published a different file under a label we already have. Approve the **approve** job to publish it.",
+         "source-changed": "KBOB published a different file under a label we already have, or a parser fix re-read the same file (the record id ends in -r<n>). Approve the **approve** job to publish it.",
          "awaiting-approval": "Still waiting for approval. Approve the **approve** job, or reject it with the workflow input `reject`.",
          "up-to-date": "Nothing new.",
          "rejected-before": "KBOB still serves a file that was rejected. Nothing to do.",

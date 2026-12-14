@@ -82,6 +82,12 @@ Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTIN
 
 This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegenschaftsorgane der öffentlichen Bauherren). The data is not created or verified by us. For more information, visit [KBOB: Ökobilanzdaten im Baubereich](https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich).
 
+## Dataset documents for clients
+
+`GET /api/kbob/datasets/<key>` serves one KBOB edition as a `lcadata/dataset@1` document, the shape `@ifc-lite/lca` reads with `parseDataset`. `<key>` is a KBOB label (`9.0`), the long edition key (`2009-1-2022-v9.0`, that is `2009-1-2022-v` plus the label), or `current` / `latest`. The document's `version` echoes an explicit key as asked and is the long key for current; `kbobVersion` and `edition` give both forms. Rows without a supported unit or a complete set of factors are left out and listed in `excluded` (6 in 9.0). It carries the `attribution` clients must show; see [/terms](https://www.lcadata.ch/terms). Responses have an ETag and are cacheable for minutes, not forever: a label can be re-published.
+
+Check it against `@ifc-lite/lca`'s bundled file: `npm run kbob:parity -- <kbob-2009-1-2022-v9.0.json> [<document URL>]` (without a URL it builds the document from `test/fixtures/kbob-v9.0.xlsx`).
+
 ## KBOB Data Ingestion
 
 All of it lives in `app/lib/kbob/` behind `kbob()` (`app/lib/kbob/index.ts`); the API routes only call it.
@@ -91,7 +97,7 @@ All of it lives in `app/lib/kbob/` behind `kbob()` (`app/lib/kbob/index.ts`); th
 3. **Store** as *pending* under `kbob/v1/<version>-<sha256 prefix>/<ingest id>/` in Blob. Nothing is served yet.
 4. **Approve or reject** in GitHub (below) or with `POST /api/kbob/approve-version`. Approving makes the version current; approving an older stored version is the rollback.
 
-A file KBOB replaces under the same label becomes a separate pending record. The GitHub approval only acts on pending records and never moves current backwards. A label in approve or reject means its pending record; unpublishing an approved record takes its record id (`9.0-9ae2dfecbbc1`). Reads fail until a version is approved, so clients never cache an empty list. Blob URLs, pending ones included, are public but unlisted; the API serves only approved records.
+A file KBOB replaces under the same label becomes a separate pending record. So does a known file after a parser fix: bumping `PARSER_REVISION` (`app/lib/kbob/workbook.ts`) gives it a new record id ending in `-r<n>`, and the next check offers it for approval like a re-upload. The GitHub approval only acts on pending records and never moves current backwards. A label in approve or reject means its pending record; unpublishing an approved record takes its record id (`9.0-9ae2dfecbbc1`). Reads fail until a version is approved, so clients never cache an empty list. Blob URLs, pending ones included, are public but unlisted; the API serves only approved records.
 
 Admin routes take an `ADMIN_API_KEYS` key as `Authorization: Bearer <key>`:
 

@@ -91,7 +91,11 @@ export function FooterComponent() {
           </div>
         </div>
         <div className="mt-4 pt-4 border-t text-center text-xs text-muted-foreground">
-          {new Date().getFullYear()} LCA data. All rights reserved.
+          {new Date().getFullYear()} LCA data. KBOB data used under the{" "}
+          <Link href="/terms" className="underline hover:text-primary">
+            terms and attribution
+          </Link>{" "}
+          of its publishers.
         </div>
       </div>
     </footer>

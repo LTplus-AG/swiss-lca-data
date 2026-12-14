@@ -3,7 +3,7 @@ import { compareMaterials, type DatasetChanges } from "./changes";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
 import { compareVersions, findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
 import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
-import { parseKbobWorkbook } from "./workbook";
+import { PARSER_REVISION, parseKbobWorkbook } from "./workbook";
 
 export type KbobEvent =
   | {
@@ -166,7 +166,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     // KBOB has since replaced then still sorts before the replacement.
     const ingestedAt = now().toISOString();
     const { bytes, sha256 } = await download(publication.url);
-    const id = recordId(publication.version, sha256);
+    const id = recordId(publication.version, sha256, PARSER_REVISION);
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
     if (known) return offer(state, known);
@@ -433,6 +433,14 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     async getDataset(ref: string = "current"): Promise<KbobDataset | null> {
       const record = await resolve(ref);
       return record && stored(record, await store.getDataset(record));
+    },
+
+    /** Both stored files of one approved record, read from one state snapshot. Null when there is none. */
+    async getStoredFiles(ref: string = "current"): Promise<{ record: VersionRecord; dataset: KbobDataset; legacy: LegacyMaterial[] } | null> {
+      const record = await resolve(ref);
+      if (!record) return null;
+      const [dataset, legacy] = await Promise.all([store.getDataset(record), store.getLegacy(record)]);
+      return { record, dataset: stored(record, dataset), legacy: stored(record, legacy) };
     },
 
     /** Materials in the pre-v1 shape, for /api/kbob/materials and the data explorer. */

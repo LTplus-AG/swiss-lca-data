@@ -11,7 +11,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "kbob": "tsx scripts/kbob.ts"
+    "kbob": "tsx scripts/kbob.ts",
+    "kbob:parity": "tsx scripts/kbob-parity.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.23.3",

@@ -4,6 +4,7 @@ import path from "path";
 import * as XLSX from "xlsx";
 import { createKbobPipeline, fileStore, type KbobEvent } from "@/lib/kbob";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
+import { stripFootnoteMarks } from "@/lib/kbob/workbook";
 
 /** The KBOB download page as of 2026-12-13 and the V9.0 file it links. */
 export const PAGE = readFileSync(path.join(__dirname, "fixtures/kbob-page-2026-12-13.html"), "utf8");
@@ -23,6 +24,8 @@ export const V802_URL =
 export function mutateV9(change: (rows: unknown[][]) => void): Uint8Array {
   const wb = XLSX.read(V9, { type: "buffer" });
   const name = wb.SheetNames.find((n) => n.startsWith("Baumaterialien"))!;
+  // aoa_to_sheet drops rich text, so strip footnote marks first, as the parser does on the original.
+  stripFootnoteMarks(wb.Sheets[name], [2, 29]);
   const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, blankrows: false });
   change(rows);
   wb.Sheets[name] = XLSX.utils.aoa_to_sheet(rows);

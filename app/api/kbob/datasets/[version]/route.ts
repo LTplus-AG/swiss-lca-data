@@ -1,0 +1,38 @@
+import { createHash } from "crypto";
+import { kbob, UnknownVersionError } from "@/lib/kbob";
+import { editionKey, kbobLabel, toLcaDataset } from "@/lib/kbob/lcadata";
+import { errorResponse } from "@/api/kbob/lib/respond";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * GET /api/kbob/datasets/<key>: one KBOB edition as a `lcadata/dataset@1` document, the shape
+ * @ifc-lite/lca's `parseDataset` reads. `<key>` is a KBOB label ("9.0"), the long edition key
+ * ("2009-1-2022-v9.0"), or "current" / "latest". The document's `version` echoes an explicit key
+ * as asked, and is the long key for current. Free to fetch and cache; see /terms.
+ *
+ * A label can be re-published (a KBOB re-upload, or a parser fix), so a pinned key is cached for
+ * minutes, not forever. Clients revalidate with the ETag.
+ */
+export async function GET(request: Request, { params }: { params: Promise<{ version: string }> }) {
+  const { version: key } = await params;
+  try {
+    const latest = key === "current" || key === "latest";
+    const label = latest ? "current" : kbobLabel(key);
+    if (!label) throw new UnknownVersionError(key);
+    const files = await kbob().getStoredFiles(label);
+    if (!files) throw new UnknownVersionError(key);
+    const { dataset, legacy } = files;
+    const document = toLcaDataset(dataset, legacy, latest ? editionKey(dataset.source.version) : key);
+    const body = JSON.stringify(document);
+    const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"`;
+    const headers = {
+      ETag: etag,
+      "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400",
+    };
+    if (request.headers.get("if-none-match")?.split(/\s*,\s*/).includes(etag)) return new Response(null, { status: 304, headers });
+    return new Response(body, { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

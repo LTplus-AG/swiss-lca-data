@@ -6,7 +6,10 @@ import type { KbobDataset, LegacyMaterial } from "./dataset";
 export type VersionStatus = "pending" | "approved" | "rejected";
 
 export type VersionRecord = {
-  /** `<version>-<first 12 hex of sha256>`. KBOB has re-uploaded files under the same label. */
+  /**
+   * `<version>-<first 12 hex of sha256>[-r<parser revision>]`. KBOB has re-uploaded files under the
+   * same label, and a parser fix re-reads a known file into a new record.
+   */
   id: string;
   version: string;
   publishedAt: string | null;
@@ -59,8 +62,9 @@ export interface KbobStore {
  */
 const LOCK_TTL_S = 90;
 
-export function recordId(version: string, sha256: string) {
-  return `${version}-${sha256.slice(0, 12)}`;
+/** Revision 1 records keep their original ids; later parser revisions add `-r<n>` (see PARSER_REVISION). */
+export function recordId(version: string, sha256: string, parserRevision: number) {
+  return `${version}-${sha256.slice(0, 12)}${parserRevision > 1 ? `-r${parserRevision}` : ""}`;
 }
 
 /**
@@ -69,7 +73,7 @@ export function recordId(version: string, sha256: string) {
  * A losing or failed ingest leaves its files unreferenced.
  */
 const datasetKey = (dataset: KbobDataset) =>
-  `kbob/v1/${recordId(dataset.source.version, dataset.source.sha256)}/${randomUUID()}`;
+  `kbob/v1/${dataset.source.version}-${dataset.source.sha256.slice(0, 12)}/${randomUUID()}`;
 
 /** The legacy-shape file is stored next to dataset.json. */
 const legacyUrl = (record: VersionRecord) => record.datasetUrl.replace(/dataset\.json$/, "legacy.json");

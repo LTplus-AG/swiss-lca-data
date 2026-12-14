@@ -87,6 +87,38 @@ describe("legacy read routes kept for existing consumers", () => {
   });
 });
 
+describe("GET /api/kbob/datasets/<key>", () => {
+  const fetchDoc = async (key: string, headers: Record<string, string> = {}) => {
+    const { GET } = await import("@/api/kbob/datasets/[version]/route");
+    return GET(new Request(`https://www.lcadata.ch/api/kbob/datasets/${key}`, { headers }), { params: Promise.resolve({ version: key }) });
+  };
+
+  it("serves 9.0 under its label, its long key, current and latest", async () => {
+    for (const [key, version] of [["9.0", "9.0"], ["2009-1-2022-v9.0", "2009-1-2022-v9.0"], ["current", "2009-1-2022-v9.0"], ["latest", "2009-1-2022-v9.0"]]) {
+      const res = await fetchDoc(key);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toMatch(/public, max-age=\d+/);
+      const doc = await res.json();
+      expect(doc).toMatchObject({ schema: "lcadata/dataset@1", source: "kbob", version, kbobVersion: "9.0", edition: "2009-1-2022-v9.0" });
+      expect(doc.materials).toHaveLength(346);
+      expect(doc.attribution).toMatch(/^KBOB, ecobau, IPB: .*Version 9\.0.*lcadata\.ch/);
+    }
+  });
+
+  it("answers 304 to a matching ETag", async () => {
+    const etag = (await fetchDoc("9.0")).headers.get("etag")!;
+    expect(etag).toMatch(/^"[\w-]+"$/);
+    const res = await fetchDoc("9.0", { "if-none-match": `"other", ${etag}` });
+    expect(res.status).toBe(304);
+    expect(res.headers.get("etag")).toBe(etag);
+    expect((await fetchDoc("2009-1-2022-v9.0")).headers.get("etag")).not.toBe(etag); // version differs
+  });
+
+  it("answers 404 for an unknown or malformed key", async () => {
+    for (const key of ["7.0", "2009-1-2022-v7.0", "9", "nonsense", "9.0-9ae2dfecbbc1"]) expect((await fetchDoc(key)).status).toBe(404);
+  });
+});
+
 describe("follow-ups", () => {
   it("accepts a lowercase bearer scheme", async () => {
     const route = await import("@/api/kbob/approve-version/route");

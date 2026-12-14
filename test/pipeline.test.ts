@@ -1,4 +1,4 @@
-import { readdirSync, writeFileSync } from "fs";
+import { readdirSync, rmSync, writeFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "@/lib/kbob";
@@ -168,6 +168,25 @@ describe("KBOB update path", () => {
     expect(result.changes).toMatchObject({ against: expect.stringMatching(/^9\.0-/), added: 0, removed: 1, changed: 1 });
     expect(result.changes!.examples[0]).toMatch(/GWP .* -> 999$/);
     expect((await ctx.pipeline.check()).changes).toBeUndefined(); // a known file has nothing new to compare
+  });
+
+  it("re-reads a file stored by an older parser revision as a new pending record", async () => {
+    const { record } = await ctx.pipeline.check();
+    expect(record.id).toMatch(/^9\.0-9ae2dfecbbc1-r2$/);
+    // Turn the stored record into what parser revision 1 left behind: same file, the old id, approved and current.
+    const records = path.join(ctx.dir, "records");
+    const old = { ...record, id: "9.0-9ae2dfecbbc1", status: "approved" as const };
+    rmSync(path.join(records, `${record.id}.json`));
+    writeFileSync(path.join(records, `${old.id}.json`), JSON.stringify(old));
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+
+    const again = await ctx.pipeline.check();
+    expect(again).toMatchObject({ status: "source-changed", record: { id: record.id, status: "pending" }, baseline: old.id });
+    expect(await ctx.pipeline.approve(again.record.id, { ...job, expectCurrent: old.id })).toMatchObject({ current: true, superseded: false });
+    const state = await ctx.pipeline.getState();
+    expect(state.current?.id).toBe(record.id);
+    expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ status: "approved", superseded: true });
+    expect((await ctx.pipeline.check()).status).toBe("up-to-date");
   });
 
   it("lets the approval job act only on pending records", async () => {
@@ -596,7 +615,7 @@ describe("KBOB update path", () => {
     const later = setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
     const { record: backfill } = await later.ingestVersion("8.02");
     await later.approve(first.id); // an admin moves current after the review
-    await expect(later.approve(backfill.id, { ...job, expectCurrent: null })).rejects.toThrow(/Current is 9.0-\w+ now, not nothing/);
+    await expect(later.approve(backfill.id, { ...job, expectCurrent: null })).rejects.toThrow(/Current is 9.0-[\w-]+ now, not nothing/);
     expect((await later.getState()).versions.find((v) => v.id === backfill.id)?.status).toBe("pending");
     expect((await later.approve(backfill.id, { ...job, expectCurrent: first.id })).record.status).toBe("approved");
   });

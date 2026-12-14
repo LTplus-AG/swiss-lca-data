@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
 import { mutateV9, V9, withTitle } from "./fixtures";
-import { declaredVersion, KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber } from "@/lib/kbob/workbook";
+import { declaredVersion, KbobLayoutError, parseDensity, parseKbobWorkbook, parseSwissNumber, stripFootnoteMarks } from "@/lib/kbob/workbook";
 
 describe("parseKbobWorkbook on the published V9.0 file", () => {
   const { version, materials, legacy, warnings } = parseKbobWorkbook(new Uint8Array(V9));
@@ -57,13 +57,31 @@ describe("parseKbobWorkbook on the published V9.0 file", () => {
     expect(byKbobId.get("10.001")!.group.name.de).toBe("Wärmedämmstoffe");
   });
 
-  it("takes the density unit from the group heading", () => {
+  it("takes the density unit from the declared unit, and from the value in mixed groups", () => {
     expect(byKbobId.get("01.001")!.density.unit).toBe("kg/m3");
     expect(byKbobId.get("11.001")!.density.unit).toBe("kg/m2");
-    // Wood lists "kg/m3; kg/lm"; every V9.0 wood entry is declared per kg.
+    // "Vorbereitungsarbeiten" gives no unit in its heading; the declared unit (m2, m) decides.
+    expect(byKbobId.get("00.001")!.density).toMatchObject({ value: 4883.55, unit: "kg/m2" });
+    expect(byKbobId.get("00.013")!.density.unit).toBe("kg/lm");
+    // Wood lists "kg/m3; kg/lm": a kg row of 453 is a density, 12.6 is a mass per metre.
     expect(byKbobId.get("07.001")!.density.unit).toBe("kg/m3");
-    // "Vorbereitungsarbeiten" and doors give no unit in the heading: say so rather than guess.
-    expect(byKbobId.get("00.001")!.density.unit).toBeNull();
+    expect(byKbobId.get("07.025.01")!.density).toMatchObject({ value: 12.6, unit: "kg/lm" });
+    // Sealing lists "kg/m3; kg/m2": membranes declared per kg weigh a few kg per m2.
+    expect(byKbobId.get("09.003.12")!.density).toMatchObject({ value: 4.6, unit: "kg/m2" });
+    expect(byKbobId.get("09.010.01")!.density).toMatchObject({ value: 0.284, unit: "kg/m2" });
+    expect(warnings.some((w) => /could be kg\/m3/.test(w))).toBe(false);
+  });
+
+  it("drops footnote marks from names using the superscript formatting", () => {
+    expect(byKbobId.get("03.013")!.name).toMatchObject({ de: "Sand", fr: "Sable" }); // "Sand ¹"
+    expect(byKbobId.get("05.004")!.name.de).toBe("Fensterrahmen Aluminium"); // "⁷,⁵"
+    // A unit's exponent stays, the trailing mark goes.
+    expect(byKbobId.get("05.001")!.name.de).toBe("Isolierverglasung 2-fach, Ug-Wert 1.1 W/m2K, Dicke 24 mm");
+    expect(byKbobId.get("05.001")!.name.fr).toBe("Double vitrage, U<1.1 W/m2K, épaisseur 24 mm");
+    // Trailing numbers in plain text are part of the name.
+    expect(byKbobId.get("09.003.13")!.name.de).toBe("Elastomerbitumen-Dichtungsbahn Sopralen EGV 3");
+    expect(byKbobId.get("10.004.03")!.name.de).toBe("swissporEPS R 100");
+    expect(materials.filter((m) => /\s\d+(,\d+)?$/.test(m.name.de) && !/EGV 3|R 100|EP 5/.test(m.name.de)).map((m) => m.name.de)).toEqual([]);
   });
 
   it("parses apostrophe ranges and flags midpoints", () => {
@@ -206,6 +224,28 @@ describe("parseKbobWorkbook rejects files it does not understand", () => {
     const { materials, warnings } = parseKbobWorkbook(bad);
     expect(materials.find((m) => m.kbobId === "02.002.01")!.totals.GWP).toBeNull();
     expect(warnings.some((w) => w.includes('"n/a" is not a number'))).toBe(true);
+  });
+});
+
+describe("stripFootnoteMarks", () => {
+  const run = (t: string, sup = false) =>
+    `<r>${sup ? '<rPr><vertAlign val="superscript"/></rPr>' : ""}<t xml:space="preserve">${t}</t></r>`;
+  const strip = (r: string, v = "") => {
+    const sheet: XLSX.WorkSheet = { "!ref": "A1:A1", A1: { t: "s", v, r } };
+    stripFootnoteMarks(sheet, [0]);
+    return (sheet.A1 as XLSX.CellObject).v;
+  };
+
+  it("drops trailing superscript runs and the space before them", () => {
+    expect(strip(run("Sand ") + run("1", true))).toBe("Sand");
+    expect(strip(run("Fensterrahmen Aluminium ") + run("7,5", true))).toBe("Fensterrahmen Aluminium");
+    expect(strip(run("Triple vitrage, U&lt;0.6 W/m") + run("2", true) + run("K") + run(" 3", true))).toBe("Triple vitrage, U<0.6 W/m2K");
+  });
+
+  it("keeps a unit's exponent and leaves plain text alone", () => {
+    expect(strip(run("Fläche in m") + run("2", true), "Fläche in m2")).toBe("Fläche in m2");
+    expect(strip(run("Sopralen EGV 3"), "Sopralen EGV 3")).toBe("Sopralen EGV 3");
+    expect(strip("", "swissporEPS R 100")).toBe("swissporEPS R 100");
   });
 });
 
