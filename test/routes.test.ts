@@ -115,7 +115,7 @@ describe("GET /api/kbob/datasets/<key>", () => {
   });
 
   it("answers 404 for an unknown or malformed key", async () => {
-    for (const key of ["7.0", "2009-1-2022-v7.0", "9", "nonsense", "9.0-9ae2dfecbbc1"]) expect((await fetchDoc(key)).status).toBe(404);
+    for (const key of ["7.0", "2009-1-2022-v7.0", "nonsense", "9.0-9ae2dfecbbc1"]) expect((await fetchDoc(key)).status).toBe(404);
   });
 });
 

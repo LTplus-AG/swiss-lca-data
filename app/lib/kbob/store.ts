@@ -62,9 +62,11 @@ export interface KbobStore {
  */
 const LOCK_TTL_S = 90;
 
+const fileStem = (version: string, sha256: string) => `${version}-${sha256.slice(0, 12)}`;
+
 /** Revision 1 records keep their original ids; later parser revisions add `-r<n>` (see PARSER_REVISION). */
 export function recordId(version: string, sha256: string, parserRevision: number) {
-  return `${version}-${sha256.slice(0, 12)}${parserRevision > 1 ? `-r${parserRevision}` : ""}`;
+  return `${fileStem(version, sha256)}${parserRevision > 1 ? `-r${parserRevision}` : ""}`;
 }
 
 /**
@@ -73,7 +75,7 @@ export function recordId(version: string, sha256: string, parserRevision: number
  * A losing or failed ingest leaves its files unreferenced.
  */
 const datasetKey = (dataset: KbobDataset) =>
-  `kbob/v1/${dataset.source.version}-${dataset.source.sha256.slice(0, 12)}/${randomUUID()}`;
+  `kbob/v1/${fileStem(dataset.source.version, dataset.source.sha256)}/${randomUUID()}`;
 
 /** The legacy-shape file is stored next to dataset.json. */
 const legacyUrl = (record: VersionRecord) => record.datasetUrl.replace(/dataset\.json$/, "legacy.json");

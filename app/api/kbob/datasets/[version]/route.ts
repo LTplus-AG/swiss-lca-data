@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { kbob, UnknownVersionError } from "@/lib/kbob";
+import { kbob, UnknownVersionError, type KbobDataset, type LegacyMaterial } from "@/lib/kbob";
 import { editionKey, kbobLabel, toLcaDataset } from "@/lib/kbob/lcadata";
 import { errorResponse } from "@/api/kbob/lib/respond";
 
@@ -21,18 +21,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
     const label = latest ? "current" : kbobLabel(key);
     if (!label) throw new UnknownVersionError(key);
     const files = await kbob().getStoredFiles(label);
-    if (!files) throw new UnknownVersionError(key);
-    const { dataset, legacy } = files;
-    const document = toLcaDataset(dataset, legacy, latest ? editionKey(dataset.source.version) : key);
-    const body = JSON.stringify(document);
-    const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"`;
-    const headers = {
-      ETag: etag,
-      "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400",
-    };
+    // As loadMaterials: no current version is a fault (500), never an answer clients might cache.
+    if (!files) throw latest ? new Error("No approved KBOB version is current yet.") : new UnknownVersionError(key);
+    const { body, etag } = built(files, latest ? editionKey(files.dataset.source.version) : key);
+    const headers = { ETag: etag, "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" };
     if (request.headers.get("if-none-match")?.split(/\s*,\s*/).includes(etag)) return new Response(null, { status: 304, headers });
     return new Response(body, { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+/** A stored record never changes, so a warm function builds each (record, key) document once. */
+const documents = new Map<string, { body: string; etag: string }>();
+
+function built({ record, dataset, legacy }: { record: { id: string }; dataset: KbobDataset; legacy: LegacyMaterial[] }, version: string) {
+  const id = `${record.id} ${version}`;
+  let doc = documents.get(id);
+  if (!doc) {
+    const body = JSON.stringify(toLcaDataset(dataset, legacy, version));
+    doc = { body, etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"` };
+    documents.set(id, doc);
+  }
+  return doc;
 }

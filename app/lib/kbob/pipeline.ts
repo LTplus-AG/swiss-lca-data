@@ -436,7 +436,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     },
 
     /** Both stored files of one approved record, read from one state snapshot. Null when there is none. */
-    async getStoredFiles(ref: string = "current"): Promise<{ record: VersionRecord; dataset: KbobDataset; legacy: LegacyMaterial[] } | null> {
+    async getStoredFiles(ref: string): Promise<{ record: VersionRecord; dataset: KbobDataset; legacy: LegacyMaterial[] } | null> {
       const record = await resolve(ref);
       if (!record) return null;
       const [dataset, legacy] = await Promise.all([store.getDataset(record), store.getLegacy(record)]);

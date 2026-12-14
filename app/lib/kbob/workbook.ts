@@ -8,16 +8,16 @@ export class KbobLayoutError extends Error {
 }
 
 /**
- * `version` is the KBOB label the file declares in its title cell ("Version 8.02").
- * `legacy[i]` is `materials[i]` in the pre-v1 shape that /api/kbob/materials serves.
- */
-/**
  * Bump when the parser reads the same file differently, so the daily check stores that
  * file again as a new pending record for approval. 2: footnote marks stripped from names,
  * density unit from the declared unit (and value, in mixed groups).
  */
 export const PARSER_REVISION = 2;
 
+/**
+ * `version` is the KBOB label the file declares in its title cell ("Version 8.02").
+ * `legacy[i]` is `materials[i]` in the pre-v1 shape that /api/kbob/materials serves.
+ */
 export type ParsedWorkbook = { version: string; materials: KbobMaterial[]; legacy: LegacyMaterial[]; warnings: string[] };
 
 // Column indexes of the "Baumaterialien Matériaux" sheet, stable from V5 to V9.0.
@@ -54,6 +54,9 @@ const COL = {
   nameFR: 29,
   disposalFR: 30,
 } as const;
+
+/** The German and French name columns, whose footnote marks are dropped. */
+export const NAME_COLUMNS = [COL.nameDE, COL.nameFR];
 
 // What the header block must say, as [row below the header row, column, expected].
 // Checked before any row is read, so a moved column fails the import instead
@@ -118,7 +121,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     throw new KbobLayoutError(`No "Baumaterialien" sheet. Sheets: ${workbook.SheetNames.join(", ")}`);
   }
   const sheet = workbook.Sheets[sheetName];
-  stripFootnoteMarks(sheet, [COL.nameDE, COL.nameFR]);
+  stripFootnoteMarks(sheet, NAME_COLUMNS);
   const rows = XLSX.utils.sheet_to_json<Row>(sheet, {
     header: 1,
     raw: true,
@@ -373,10 +376,11 @@ function richRuns(xml: string): { text: string; sup: boolean }[] | null {
   return runs.length ? runs : null;
 }
 
+const XML_ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+
 function decodeXml(s: string) {
   return s.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (_, e: string) => {
-    const named: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-    if (e[0] !== "#") return named[e.toLowerCase()];
+    if (e[0] !== "#") return XML_ENTITIES[e.toLowerCase()];
     return String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
   });
 }
