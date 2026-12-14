@@ -27,6 +27,13 @@ async function load(source: string | undefined): Promise<LcaDatasetDocument> {
   return JSON.parse(readFileSync(source, "utf8"));
 }
 
+/** JSON with object keys sorted, so property order never counts as a difference. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v,
+  );
+}
+
 async function main() {
   const [referencePath, source] = process.argv.slice(2);
   if (!referencePath) throw new Error("usage: kbob-parity.ts <reference.json> [<document URL or file>]");
@@ -45,7 +52,7 @@ async function main() {
     }
     byCode.delete(ref.code);
     for (const key of ["uuid", "name", "group", "unit", "massPer", "impacts", "biogenicCarbon"] as const) {
-      const [a, b] = [JSON.stringify(got[key]), JSON.stringify(ref[key])];
+      const [a, b] = [canonical(got[key]), canonical(ref[key])];
       if (a !== b) problems.push(`${ref.code} ${key}: served ${a}, reference ${b}`);
     }
   }

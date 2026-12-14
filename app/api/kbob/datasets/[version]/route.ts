@@ -37,11 +37,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
     }
     const { body, etag } = await built(record);
     const headers = { ETag: etag, "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" };
-    if (request.headers.get("if-none-match")?.split(/\s*,\s*/).includes(etag)) return new Response(null, { status: 304, headers });
+    if (matches(request.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
     return new Response(body, { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+/** If-None-Match uses weak comparison (RFC 9110 13.1.2): `*`, or any listed tag with or without `W/`. */
+function matches(header: string | null, etag: string) {
+  if (!header) return false;
+  const tags = header.split(",").map((t) => t.trim().replace(/^W\//, ""));
+  return tags.includes("*") || tags.includes(etag);
 }
 
 /** A stored record never changes, so a warm function builds each record's document once. */
