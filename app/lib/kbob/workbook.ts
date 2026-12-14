@@ -337,7 +337,7 @@ function densityUnit(groupUnits: string[], declaredUnit: string | null, d: Densi
   if (declaredUnit !== "kg" || d.min === null || d.max === null) return basis;
   const others = [...new Set(groupUnits.filter((u) => u !== "kg/m3"))];
   if (others.length > 1) {
-    warnings.push(`${where}: the group lists ${groupUnits.join(", ")}, so ${d.raw} per kg has no single unit; stored without one.`);
+    warnings.push(`${where}: the group lists kg/m3, ${others.join(", ")}, so ${d.raw} per kg has no single unit; stored without one.`);
     return null;
   }
   const second = others[0];

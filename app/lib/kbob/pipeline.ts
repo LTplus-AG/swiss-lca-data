@@ -397,19 +397,19 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const replaced = served !== null && served !== found.sha256;
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
+        // Holders that are only earlier parser revisions of this same file do not block it.
+        const sameFileOlder = labelHeld && holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id));
+        const blocked = labelHeld && !sameFileOlder;
         // Unless KBOB serves this file, a held label blocks "unless-older". A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
-          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
+          ? notOlder && (served !== null ? !replaced || (!state.current && !blocked) : !blocked)
           : options.current !== false;
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
         // the current record keeps what it had.
         // A later parser revision of the same file takes the label from the earlier ones, unless one of
         // them is current and stays current: a current record keeps what it had.
-        const reread =
-          labelHeld &&
-          holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id)) &&
-          (makeCurrent || !holders.some((h) => h.id === state.current?.id));
+        const reread = sameFileOlder && (makeCurrent || !holders.some((h) => h.id === state.current?.id));
         const labelsFile =
           served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };

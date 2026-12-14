@@ -207,6 +207,18 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
   });
 
+  it("makes a re-read of the current label current in the job even when KBOB no longer lists the label", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    const again = await ctx.pipeline.check();
+    // KBOB's page now lists only another file, so the job cannot ask KBOB which file 9.0 is.
+    const delisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02"), [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
+    expect(await delisted.approve(again.record.id, { ...job, expectCurrent: old.id })).toMatchObject({ current: true, superseded: false });
+    const state = await delisted.getState();
+    expect(state.current?.id).toBe(record.id);
+    expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
+  });
+
   it("leaves the label with a current older revision when the re-read is approved without becoming current", async () => {
     const { record } = await ctx.pipeline.check();
     const old = storeAsRevisionOne(record);

@@ -28,7 +28,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
     // The legacy materials routes keep serving such records unchanged: their clients predate this fix.
     if (parserRevisionOf(record.id) < PARSER_REVISION) {
       return Response.json(
-        { success: false, error: `KBOB ${record.version} was read by an older parser and awaits re-ingest (${record.id}).` },
+        {
+          success: false,
+          error: `KBOB ${record.version} is served from ${record.id}, read by an older parser. Re-ingest the file and approve the new record (as current, if this one is current).`,
+        },
         { status: 503, headers: { "Retry-After": "3600" } },
       );
     }

@@ -123,7 +123,7 @@ describe("GET /api/kbob/datasets/<key>", () => {
     try {
       const res = await fetchDoc("8.0");
       expect(res.status).toBe(503);
-      expect((await res.json()).error).toMatch(/older parser.*8\.0-000000000000/);
+      expect((await res.json()).error).toMatch(/8\.0-000000000000, read by an older parser/);
     } finally {
       await store.putRecord({ ...old, status: "rejected" });
     }
