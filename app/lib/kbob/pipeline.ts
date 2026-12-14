@@ -372,7 +372,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      *   is `superseded` otherwise. `"unless-older"` makes it current only if its label is not older than
      *   current's and no other approved file holds the label. A current record keeps what it had.
      *   To move a held label without asking KBOB, make the right file current, then current again
-     *   what should be current.
+     *   what should be current. Exception: a later parser revision of the same file (same sha256, see
+     *   PARSER_REVISION) takes the label from its earlier revisions, unless one of them stays current.
      * `onlyPending` refuses anything not waiting for approval.
      * `expectCurrent` (a check's `baseline`) refuses when current has changed since the review.
      */
@@ -403,8 +404,12 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
         // the current record keeps what it had.
-        // A later parser revision of the same file takes the label from the earlier ones.
-        const reread = labelHeld && holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id));
+        // A later parser revision of the same file takes the label from the earlier ones, unless one of
+        // them is current and stays current: a current record keeps what it had.
+        const reread =
+          labelHeld &&
+          holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id)) &&
+          (makeCurrent || !holders.some((h) => h.id === state.current?.id));
         const labelsFile =
           served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
@@ -438,7 +443,6 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
       return record && stored(record, await store.getDataset(record));
     },
 
-    /** Both stored files of one approved record, read from one state snapshot. Null when there is none. */
     /** The approved record a label or id names (current for "current"), without its files. */
     getRecord: resolve,
 

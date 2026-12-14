@@ -198,12 +198,23 @@ describe("KBOB update path", () => {
     const { record } = await ctx.pipeline.check();
     const old = storeAsRevisionOne(record);
     const again = await ctx.pipeline.check();
-    // Point current at no record, so the approval below runs as a backfill of a label that is not current.
-    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: "none" }));
+    // Another label becomes current, so 9.0 is a backfill.
+    const other = setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
+    await other.approve((await other.ingestVersion("8.02")).record.id);
     expect(await ctx.pipeline.approve(again.record.id, { current: false })).toMatchObject({ current: false, superseded: false });
     const state = await ctx.pipeline.getState();
     expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
     expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
+  });
+
+  it("leaves the label with a current older revision when the re-read is approved without becoming current", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    const again = await ctx.pipeline.check();
+    expect(await ctx.pipeline.approve(again.record.id, { current: false })).toMatchObject({ current: false, superseded: true });
+    const state = await ctx.pipeline.getState();
+    expect(state.current?.id).toBe(old.id);
+    expect(state.versions.find((v) => v.id === old.id)?.superseded).toBeUndefined();
   });
 
   it("lets the approval job act only on pending records", async () => {

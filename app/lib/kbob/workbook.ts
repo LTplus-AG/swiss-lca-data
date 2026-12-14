@@ -335,7 +335,7 @@ const BASIS: Record<string, string> = { kg: "kg/m3", m3: "kg/m3", m2: "kg/m2", m
 function densityUnit(groupUnits: string[], declaredUnit: string | null, d: Density, where: string, warnings: string[]): string | null {
   const basis = declaredUnit ? (BASIS[declaredUnit] ?? null) : null;
   if (declaredUnit !== "kg" || d.min === null || d.max === null) return basis;
-  const others = groupUnits.filter((u) => u !== "kg/m3");
+  const others = [...new Set(groupUnits.filter((u) => u !== "kg/m3"))];
   if (others.length > 1) {
     warnings.push(`${where}: the group lists ${groupUnits.join(", ")}, so ${d.raw} per kg has no single unit; stored without one.`);
     return null;
