@@ -9,7 +9,8 @@ name: KBOB update
 
 on:
   schedule:
-    - cron: "0 5 * * *" # 06:00 CET, 07:00 CEST
+    # Off the hour: GitHub drops scheduled runs under load, worst at :00.
+    - cron: "17 5 * * *" # 06:17 CET, 07:17 CEST
   workflow_dispatch:
     inputs:
       reject:
