@@ -1,9 +1,10 @@
-import { readdirSync, writeFileSync } from "fs";
+import { readdirSync, rmSync, writeFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createKbobPipeline, fileStore, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "@/lib/kbob";
 import { fakeFetch, mutateV9, PAGE, redirectTo, reupload, setup, V802_URL, V9, V9_REUPLOAD, V9_URL, withTitle } from "./fixtures";
 import { KBOB_PAGE_URL } from "@/lib/kbob/publications";
+import { recordId } from "@/lib/kbob/store";
 
 /** V9.0 data in a file that declares itself 8.02, to stand in for the 8.02 release. */
 const V9_AS_802 = withTitle("KBOB/ecobau-Liste 2022, Version 8.02");
@@ -168,6 +169,98 @@ describe("KBOB update path", () => {
     expect(result.changes).toMatchObject({ against: expect.stringMatching(/^9\.0-/), added: 0, removed: 1, changed: 1 });
     expect(result.changes!.examples[0]).toMatch(/GWP .* -> 999$/);
     expect((await ctx.pipeline.check()).changes).toBeUndefined(); // a known file has nothing new to compare
+  });
+
+  /** Turn a stored record into what parser revision 1 left behind: same file, the old id, approved and current. */
+  const storeAsRevisionOne = (record: { id: string }) => {
+    const records = path.join(ctx.dir, "records");
+    const old = { ...record, id: "9.0-9ae2dfecbbc1", status: "approved" as const };
+    rmSync(path.join(records, `${record.id}.json`));
+    writeFileSync(path.join(records, `${old.id}.json`), JSON.stringify(old));
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+    return old;
+  };
+
+  it("re-reads a file stored by an older parser revision as a new pending record", async () => {
+    const { record } = await ctx.pipeline.check();
+    expect(record.id).toMatch(/^9\.0-9ae2dfecbbc1-r2$/);
+    const old = storeAsRevisionOne(record);
+
+    const again = await ctx.pipeline.check();
+    expect(again).toMatchObject({ status: "source-changed", record: { id: record.id, status: "pending" }, baseline: old.id });
+    expect(await ctx.pipeline.approve(again.record.id, { ...job, expectCurrent: old.id })).toMatchObject({ current: true, superseded: false });
+    const state = await ctx.pipeline.getState();
+    expect(state.current?.id).toBe(record.id);
+    expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ status: "approved", superseded: true });
+    expect((await ctx.pipeline.check()).status).toBe("up-to-date");
+  });
+
+  it("lets a re-read of an older label take the label when approved without becoming current", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    const again = await ctx.pipeline.check();
+    // Another label becomes current, so 9.0 is a backfill.
+    const other = setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
+    await other.approve((await other.ingestVersion("8.02")).record.id);
+    expect(await ctx.pipeline.approve(again.record.id, { current: false })).toMatchObject({ current: false, superseded: false });
+    const state = await ctx.pipeline.getState();
+    expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
+    expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
+  });
+
+  it("makes a re-read of the current label current in the job even when KBOB no longer lists the label", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    const again = await ctx.pipeline.check();
+    // KBOB's page now lists only another file, so the job cannot ask KBOB which file 9.0 is.
+    const delisted = setup({ [KBOB_PAGE_URL]: listing(V802_URL, "8.02"), [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
+    expect(await delisted.approve(again.record.id, { ...job, expectCurrent: old.id })).toMatchObject({ current: true, superseded: false });
+    const state = await delisted.getState();
+    expect(state.current?.id).toBe(record.id);
+    expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
+  });
+
+  it("never lets a pending earlier revision take the label back from an approved re-read", async () => {
+    const { record } = await ctx.pipeline.check();
+    await ctx.pipeline.approve(record.id);
+    // A revision-1 record of the same file was left pending, e.g. stored before the parser fix.
+    const stale = { ...record, id: recordId(record.version, record.sha256, 1), status: "pending" as const };
+    writeFileSync(path.join(ctx.dir, "records", `${stale.id}.json`), JSON.stringify(stale));
+    // KBOB is unreachable: the decision does not depend on it, so it is not asked.
+    const offline = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+    expect(await offline.approve(stale.id, { ...job, expectCurrent: record.id })).toMatchObject({ current: false, superseded: true });
+    const state = await ctx.pipeline.getState();
+    expect(state.current?.id).toBe(record.id);
+    expect(state.versions.find((v) => v.id === record.id)?.superseded).toBeUndefined();
+    expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
+  });
+
+  it("never lets an earlier revision reclaim a label from a superseded later revision, and leaves a current one alone", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    await ctx.pipeline.check(); // stores r2 as pending again
+    await ctx.pipeline.approve(record.id, { current: false }); // r2 approved but superseded, r1 current
+    expect((await ctx.pipeline.getState()).versions.find((v) => v.id === record.id)).toMatchObject({ superseded: true });
+    // An admin re-approving the current r1 with "unless-older" (the job only approves pending records) keeps it current and labelled.
+    expect(await ctx.pipeline.approve(old.id, { current: "unless-older" })).toMatchObject({ current: true, superseded: false });
+    // Once r1 is no longer current, the job cannot bring it back.
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: record.id }));
+    const offline = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+    expect(await offline.approve(old.id, { current: "unless-older" })).toMatchObject({ current: false, superseded: true });
+    expect((await offline.getState()).current?.id).toBe(record.id);
+    // A current r1 that no longer holds its label cannot take it back either.
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+    expect(await offline.approve(old.id, { current: "unless-older" })).toMatchObject({ superseded: true });
+  });
+
+  it("leaves the label with a current older revision when the re-read is approved without becoming current", async () => {
+    const { record } = await ctx.pipeline.check();
+    const old = storeAsRevisionOne(record);
+    const again = await ctx.pipeline.check();
+    expect(await ctx.pipeline.approve(again.record.id, { current: false })).toMatchObject({ current: false, superseded: true });
+    const state = await ctx.pipeline.getState();
+    expect(state.current?.id).toBe(old.id);
+    expect(state.versions.find((v) => v.id === old.id)?.superseded).toBeUndefined();
   });
 
   it("lets the approval job act only on pending records", async () => {
@@ -596,7 +689,7 @@ describe("KBOB update path", () => {
     const later = setup({ [V802_URL]: V9_AS_802 }, ctx.dir).pipeline;
     const { record: backfill } = await later.ingestVersion("8.02");
     await later.approve(first.id); // an admin moves current after the review
-    await expect(later.approve(backfill.id, { ...job, expectCurrent: null })).rejects.toThrow(/Current is 9.0-\w+ now, not nothing/);
+    await expect(later.approve(backfill.id, { ...job, expectCurrent: null })).rejects.toThrow(/Current is 9.0-[\w-]+ now, not nothing/);
     expect((await later.getState()).versions.find((v) => v.id === backfill.id)?.status).toBe("pending");
     expect((await later.approve(backfill.id, { ...job, expectCurrent: first.id })).record.status).toBe("approved");
   });

@@ -30,7 +30,11 @@ export type Density = {
   min: number | null;
   max: number | null;
   basis: "declared" | "midpoint" | "none";
-  /** kg/m3, kg/m2 or kg/lm (per linear metre), from the KBOB group heading. */
+  /**
+   * kg/m3, kg/m2 or kg/lm (per linear metre). Follows the declared unit; kg rows of a group headed
+   * "kg/m3; kg/m2" (or kg/lm) use the second basis for small values. See densityUnit in workbook.ts.
+   * Records stored before parser revision 2 took it from the group heading alone.
+   */
   unit: string | null;
   /** Cell text as KBOB wrote it, e.g. "1'400 - 1'500". */
   raw: string | null;

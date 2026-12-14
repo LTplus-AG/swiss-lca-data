@@ -87,6 +87,57 @@ describe("legacy read routes kept for existing consumers", () => {
   });
 });
 
+describe("GET /api/kbob/datasets/<key>", () => {
+  const fetchDoc = async (key: string, headers: Record<string, string> = {}) => {
+    const { GET } = await import("@/api/kbob/datasets/[version]/route");
+    return GET(new Request(`https://www.lcadata.ch/api/kbob/datasets/${key}`, { headers }), { params: Promise.resolve({ version: key }) });
+  };
+
+  it("serves 9.0 under its label, its long key, current and latest", async () => {
+    for (const key of ["9.0", "2009-1-2022-v9.0", "current", "latest"]) {
+      const res = await fetchDoc(key);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toMatch(/public, max-age=\d+/);
+      const doc = await res.json();
+      expect(doc).toMatchObject({ schema: "lcadata/dataset@1", source: "kbob", version: "2009-1-2022-v9.0", kbobVersion: "9.0" });
+      expect(doc.materials).toHaveLength(346);
+      expect(doc.attribution).toMatch(/^KBOB, ecobau, IPB: .*Version 9\.0.*lcadata\.ch/);
+    }
+  });
+
+  it("answers 304 to a matching ETag", async () => {
+    const etag = (await fetchDoc("9.0")).headers.get("etag")!;
+    expect(etag).toMatch(/^"[\w-]+"$/);
+    const res = await fetchDoc("9.0", { "if-none-match": `"other", ${etag}` });
+    expect(res.status).toBe(304);
+    expect(res.headers.get("etag")).toBe(etag);
+    expect((await fetchDoc("9.0", { "if-none-match": `W/${etag}` })).status).toBe(304);
+    expect((await fetchDoc("9.0", { "if-none-match": "*" })).status).toBe(304);
+    expect((await fetchDoc("9.0", { "if-none-match": '"other"' })).status).toBe(200);
+    expect((await fetchDoc("9.0", { "if-none-match": '"a,*,b"' })).status).toBe(200); // a comma inside one tag
+    expect((await fetchDoc("2009-1-2022-v9.0")).headers.get("etag")).toBe(etag); // same document
+  });
+
+  it("refuses a record stored by an older parser revision", async () => {
+    const { fileStore } = await import("@/lib/kbob");
+    const store = fileStore(storeDir);
+    const [approved] = (await store.snapshot()).records;
+    const old = { ...approved, id: "8.0-000000000000", version: "8.0", status: "approved" as const };
+    await store.addRecord(old);
+    try {
+      const res = await fetchDoc("8.0");
+      expect(res.status).toBe(503);
+      expect((await res.json()).error).toMatch(/8\.0-000000000000, read by an older parser/);
+    } finally {
+      await store.putRecord({ ...old, status: "rejected" });
+    }
+  });
+
+  it("answers 404 for an unknown or malformed key", async () => {
+    for (const key of ["7.0", "2009-1-2022-v7.0", "9", "nonsense", "9.0-9ae2dfecbbc1"]) expect((await fetchDoc(key)).status).toBe(404);
+  });
+});
+
 describe("follow-ups", () => {
   it("accepts a lowercase bearer scheme", async () => {
     const route = await import("@/api/kbob/approve-version/route");

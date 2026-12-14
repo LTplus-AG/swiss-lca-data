@@ -8,6 +8,13 @@ export class KbobLayoutError extends Error {
 }
 
 /**
+ * Bump when the parser reads the same file differently, so the daily check stores that
+ * file again as a new pending record for approval. 2: footnote marks stripped from names,
+ * density unit from the declared unit (and value, in mixed groups).
+ */
+export const PARSER_REVISION = 2;
+
+/**
  * `version` is the KBOB label the file declares in its title cell ("Version 8.02").
  * `legacy[i]` is `materials[i]` in the pre-v1 shape that /api/kbob/materials serves.
  */
@@ -47,6 +54,9 @@ const COL = {
   nameFR: 29,
   disposalFR: 30,
 } as const;
+
+/** The German and French name columns, whose footnote marks are dropped. */
+export const NAME_COLUMNS = [COL.nameDE, COL.nameFR];
 
 // What the header block must say, as [row below the header row, column, expected].
 // Checked before any row is read, so a moved column fails the import instead
@@ -111,6 +121,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     throw new KbobLayoutError(`No "Baumaterialien" sheet. Sheets: ${workbook.SheetNames.join(", ")}`);
   }
   const sheet = workbook.Sheets[sheetName];
+  stripFootnoteMarks(sheet, NAME_COLUMNS);
   const rows = XLSX.utils.sheet_to_json<Row>(sheet, {
     header: 1,
     raw: true,
@@ -161,6 +172,8 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
     if (!id) warnings.push(`${line}: no ID, so its group ${group.id} is unchecked.`);
 
     const unit = text(row[COL.unit]);
+    const density = parseDensity(row[COL.density], null);
+    density.unit = densityUnit(group.densityUnits, unit, density, `${line} density`, warnings);
     const n = (col: number) => number(row[col], `${line} column ${col + 1}`, warnings);
     const material: KbobMaterial = {
       uuid: key,
@@ -168,7 +181,7 @@ export function parseKbobWorkbook(data: ArrayBuffer | Uint8Array): ParsedWorkboo
       name: { de: text(row[COL.nameDE]) ?? "", fr: text(row[COL.nameFR]) ?? "", en: null },
       group: { id: group.id, name: group.name },
       unit,
-      density: parseDensity(row[COL.density], densityUnit(group.densityUnits, unit)),
+      density,
       disposal: {
         kbobId: text(row[COL.disposalId]),
         name: { de: text(row[COL.disposalDE]), fr: text(row[COL.disposalFR]) },
@@ -306,11 +319,76 @@ export function parseDensity(value: unknown, unit: string | null): Density {
   return single === null ? none : { value: single, min: single, max: single, basis: "declared", unit, raw };
 }
 
-/** Group headings list the density unit(s), e.g. "kg/m3; kg/m2". Pick the one that fits the declared unit. */
-function densityUnit(groupUnits: string[], declaredUnit: string | null): string | null {
-  if (groupUnits.length <= 1) return groupUnits[0] ?? null;
-  const preferred = declaredUnit === "m2" ? "kg/m2" : declaredUnit === "m" ? "kg/lm" : "kg/m3";
-  return groupUnits.includes(preferred) ? preferred : null;
+/**
+ * In 9.0's mixed groups no mass per area or length exceeds 12.6 and no density is below 272.
+ * A kg row's value up to `perArea` uses the group's second basis, from `perVolume` on kg/m3;
+ * anything between gets no unit, since neither is safe. Same rule as @ifc-lite/lca's converter.
+ */
+const MIXED = { perArea: 20, perVolume: 200 };
+const BASIS: Record<string, string> = { kg: "kg/m3", m3: "kg/m3", m2: "kg/m2", m: "kg/lm" };
+
+/**
+ * The density unit follows the declared unit: m2 rows are per m2, m rows per linear metre,
+ * kg and m3 rows per m3. A group heading may list another basis ("kg/m2", "kg/m3; kg/lm"); its
+ * kg rows use that one for small values (see MIXED). Pieces (Stk) and unknown units get none.
+ */
+function densityUnit(groupUnits: string[], declaredUnit: string | null, d: Density, where: string, warnings: string[]): string | null {
+  const basis = declaredUnit ? (BASIS[declaredUnit] ?? null) : null;
+  if (declaredUnit !== "kg" || d.min === null || d.max === null) return basis;
+  const others = [...new Set(groupUnits.filter((u) => u !== "kg/m3"))];
+  if (others.length > 1) {
+    warnings.push(`${where}: the group lists ${[...new Set(groupUnits)].join(", ")}, so ${d.raw} per kg has no single unit; stored without one.`);
+    return null;
+  }
+  const second = others[0];
+  if (!second) return basis;
+  const of = (v: number) => (v <= MIXED.perArea ? second : v >= MIXED.perVolume ? basis : null);
+  const unit = of(d.min);
+  if (unit === null || of(d.max) !== unit) {
+    warnings.push(`${where}: ${d.raw} could be kg/m3 or ${second}, stored without a unit.`);
+    return null;
+  }
+  return unit;
+}
+
+/**
+ * KBOB marks footnotes in names with trailing superscript runs ("Sand ¹", "Dicke 24 mm ³", "7,5").
+ * Drop them from the cell text, keeping an exponent right after a unit ("W/m²"). Uses the rich-text
+ * formatting only, never a trailing-number guess: "Sopralen EGV 3" and "swissporEPS R 100" are names.
+ * Same rule as @ifc-lite/lca's `nameText`.
+ */
+export function stripFootnoteMarks(sheet: XLSX.WorkSheet, cols: number[]) {
+  if (!sheet["!ref"]) return;
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    for (const c of cols) {
+      const cell = sheet[XLSX.utils.encode_cell({ r, c: range.s.c + c })] as XLSX.CellObject | undefined;
+      const runs = typeof cell?.r === "string" ? richRuns(cell.r) : null;
+      if (!cell || !runs) continue;
+      const footnote = (i: number) => runs[i].sup && !(i > 0 && /(?:^|[\s/\d])m$/.test(runs[i - 1].text));
+      let end = runs.length;
+      while (end > 0 && (footnote(end - 1) || runs[end - 1].text.trim() === "")) end--;
+      if (end < runs.length) cell.v = cell.w = runs.slice(0, end).map((run) => run.text).join("").trimEnd();
+    }
+  }
+}
+
+/** The runs of a SheetJS rich-text cell (`cell.r`, the raw <r> XML), or null when it has none. */
+function richRuns(xml: string): { text: string; sup: boolean }[] | null {
+  const runs = [...xml.matchAll(/<r>([\s\S]*?)<\/r>/g)].map(([, run]) => ({
+    sup: /<vertAlign\s+val=["']superscript["']\s*\/>/.test(run),
+    text: [...run.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(([, t]) => decodeXml(t)).join(""),
+  }));
+  return runs.length ? runs : null;
+}
+
+const XML_ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+
+function decodeXml(s: string) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (_, e: string) => {
+    if (e[0] !== "#") return XML_ENTITIES[e.toLowerCase()];
+    return String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
+  });
 }
 
 function hasAnyValue(values: IndicatorValues) {

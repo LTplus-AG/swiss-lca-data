@@ -3,7 +3,8 @@ import { fileStore, vercelStore } from "./store";
 
 export * from "./dataset";
 export { ConflictError, createKbobPipeline, KbobUnreachableError, UnknownVersionError, type KbobEvent, type KbobPipeline } from "./pipeline";
-export { fileStore, type VersionRecord } from "./store";
+export { fileStore, parserRevisionOf, type VersionRecord } from "./store";
+export { PARSER_REVISION } from "./workbook";
 
 let instance: KbobPipeline | null = null;
 

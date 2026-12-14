@@ -118,6 +118,14 @@ describe("kbob-gh.sh approve", () => {
     );
   });
 
+  it("accepts the record id of a later parser revision", async () => {
+    const id = `${pending.id}-r2`;
+    const { result, bodies } = await run(["approve", id], { record: { ...pending, id, status: "approved" }, current: true });
+    expect(result).not.toMatchObject({ code: 2 });
+    expect(bodies.map((b) => JSON.parse(b).version)).toEqual([id]);
+    expect((await run(["approve", `${pending.id}-r`], {})).result).toMatchObject({ code: 2 });
+  });
+
   it("refuses a record id with a line break without starting a workflow command", async () => {
     const { result, requests } = await run(["approve", `${pending.id}\n::warning::injected`], {});
     expect(result).toMatchObject({ code: 2 });

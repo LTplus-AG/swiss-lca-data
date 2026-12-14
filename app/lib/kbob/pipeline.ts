@@ -2,8 +2,8 @@ import { createHash } from "crypto";
 import { compareMaterials, type DatasetChanges } from "./changes";
 import { INDICATORS, MODULES, SCHEMA_VERSION, type KbobDataset, type LegacyMaterial } from "./dataset";
 import { compareVersions, findPublications, KBOB_PAGE_URL, normalizeVersion, type Publication } from "./publications";
-import { recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
-import { parseKbobWorkbook } from "./workbook";
+import { parserRevisionOf, recordId, type KbobStore, type VersionRecord, type VersionStatus } from "./store";
+import { PARSER_REVISION, parseKbobWorkbook } from "./workbook";
 
 export type KbobEvent =
   | {
@@ -166,7 +166,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     // KBOB has since replaced then still sorts before the replacement.
     const ingestedAt = now().toISOString();
     const { bytes, sha256 } = await download(publication.url);
-    const id = recordId(publication.version, sha256);
+    const id = recordId(publication.version, sha256, PARSER_REVISION);
     const state = await getState();
     const known = state.versions.find((v) => v.id === id);
     if (known) return offer(state, known);
@@ -364,15 +364,20 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * older than current's, so a backfill never replaces current.
      *
      * Which file answers for a label (label reads, after current moves on):
-     * - `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
+     * - `"unless-older"` never lets an earlier parser revision of a file that has an approved later revision take
+     *   the label or become current; that is decided from the stored records alone. Exception: re-approving the
+     *   current record while it holds its label goes on to the rules below.
+     * - Otherwise `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
      *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
      *   becomes current only if nothing is current and no other approved file holds the label.
      * - Otherwise (other modes, which never ask KBOB, or a label KBOB no longer lists), a record
      *   takes its label if it is made current without "unless-older" or no other approved file holds the label, and
      *   is `superseded` otherwise. `"unless-older"` makes it current only if its label is not older than
-     *   current's and no other approved file holds the label. A current record keeps what it had.
+     *   current's and no other approved file holds the label (earlier parser revisions of the same file do not
+     *   count here). A current record keeps what it had.
      *   To move a held label without asking KBOB, make the right file current, then current again
-     *   what should be current.
+     *   what should be current. Exception: a later parser revision of the same file (same sha256, see
+     *   PARSER_REVISION) takes the label from its earlier revisions, unless one of them stays current.
      * `onlyPending` refuses anything not waiting for approval.
      * `expectCurrent` (a check's `baseline`) refuses when current has changed since the review.
      */
@@ -391,19 +396,34 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
         // "unless-older" waits for KBOB when the label is shared; other modes never ask.
-        const askKbob = unlessOlder && sameLabel.length > 0;
-        const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
-        const replaced = served !== null && served !== found.sha256;
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
-        // Unless KBOB serves this file, a held label blocks "unless-older". A file KBOB replaced becomes current only with nothing current and a free label.
+        // Revision of a holder relative to this record when it holds the same file, else NaN.
+        const revisionGap = (h: VersionRecord) => (h.sha256 === found.sha256 ? parserRevisionOf(h.id) - parserRevisionOf(found.id) : NaN);
+        // An earlier parser revision of a file never takes the label or current back from a later one in the job,
+        // whatever KBOB serves, so KBOB is not asked.
+        // A current record that holds its label keeps what it had (admin re-approve; the job only approves pending records).
+        const keepsLabel = found.id === state.current?.id && !found.superseded;
+        const outdated = unlessOlder && !keepsLabel && sameLabel.some((v) => v.status === "approved" && revisionGap(v) > 0);
+        const askKbob = unlessOlder && sameLabel.length > 0 && !outdated;
+        const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
+        const replaced = served !== null && served !== found.sha256;
+        // Holders that are only earlier parser revisions of this same file do not block it.
+        const sameFileOlder = labelHeld && holders.every((h) => revisionGap(h) < 0);
+        const blocked = labelHeld && !sameFileOlder;
+        // Unless KBOB serves this file, a held label blocks "unless-older" (earlier revisions of this file do not count
+        // when KBOB lists no file for the label). A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
-          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !labelHeld)
+          ? !outdated && notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !blocked)
           : options.current !== false;
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
         // the current record keeps what it had.
-        const labelsFile = served !== null ? !replaced : (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
+        // A later parser revision of the same file takes the label from the earlier ones, unless one of
+        // them is current and stays current: a current record keeps what it had.
+        const reread = sameFileOlder && (makeCurrent || !holders.some((h) => h.id === state.current?.id));
+        const labelsFile =
+          !outdated && (served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded));
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // The other approved files under its label are its past. One write in KV (MULTI) with the
         // approval: a failure leaves the record pending, so the job can be re-run. fileStore writes
@@ -433,6 +453,15 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     async getDataset(ref: string = "current"): Promise<KbobDataset | null> {
       const record = await resolve(ref);
       return record && stored(record, await store.getDataset(record));
+    },
+
+    /** The approved record a label or id names (current for "current"), without its files. */
+    getRecord: resolve,
+
+    /** Both stored files of a record from getRecord. */
+    async getStoredFiles(record: VersionRecord): Promise<{ dataset: KbobDataset; legacy: LegacyMaterial[] }> {
+      const [dataset, legacy] = await Promise.all([store.getDataset(record), store.getLegacy(record)]);
+      return { dataset: stored(record, dataset), legacy: stored(record, legacy) };
     },
 
     /** Materials in the pre-v1 shape, for /api/kbob/materials and the data explorer. */
