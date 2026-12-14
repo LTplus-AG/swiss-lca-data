@@ -18,7 +18,8 @@ async function load(source: string | undefined): Promise<LcaDatasetDocument> {
   if (!source) {
     const { version, materials, legacy } = parseKbobWorkbook(readFileSync("test/fixtures/kbob-v9.0.xlsx"));
     const dataset = { source: { version, url: "fixture" }, materials } as KbobDataset;
-    return toLcaDataset(dataset, legacy);
+    // Through JSON, as the route serves it: -0 becomes 0, undefined fields drop.
+    return JSON.parse(JSON.stringify(toLcaDataset(dataset, legacy)));
   }
   if (/^https?:/.test(source)) {
     const res = await fetch(source, { headers: { Accept: "application/json" } });
