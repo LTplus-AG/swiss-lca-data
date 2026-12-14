@@ -9,6 +9,7 @@
  * biogenic carbon. Exits 1 on any difference.
  */
 import { readFileSync } from "fs";
+import { isDeepStrictEqual } from "util";
 import { toLcaDataset, type LcaDatasetDocument } from "../app/lib/kbob/lcadata";
 import { parseKbobWorkbook } from "../app/lib/kbob/workbook";
 import type { KbobDataset } from "../app/lib/kbob/dataset";
@@ -25,13 +26,6 @@ async function load(source: string | undefined): Promise<LcaDatasetDocument> {
     return res.json();
   }
   return JSON.parse(readFileSync(source, "utf8"));
-}
-
-/** JSON with object keys sorted, so property order never counts as a difference. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_, v) =>
-    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v,
-  );
 }
 
 async function main() {
@@ -52,8 +46,8 @@ async function main() {
     }
     byCode.delete(ref.code);
     for (const key of ["uuid", "name", "group", "unit", "massPer", "impacts", "biogenicCarbon"] as const) {
-      const [a, b] = [canonical(got[key]), canonical(ref[key])];
-      if (a !== b) problems.push(`${ref.code} ${key}: served ${a}, reference ${b}`);
+      // Structural comparison: property order does not count.
+      if (!isDeepStrictEqual(got[key], ref[key])) problems.push(`${ref.code} ${key}: served ${JSON.stringify(got[key])}, reference ${JSON.stringify(ref[key])}`);
     }
   }
   for (const code of byCode.keys()) problems.push(`${code}: served but not in the reference`);
