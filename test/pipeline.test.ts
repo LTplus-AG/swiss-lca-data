@@ -225,7 +225,9 @@ describe("KBOB update path", () => {
     // A revision-1 record of the same file was left pending, e.g. stored before the parser fix.
     const stale = { ...record, id: "9.0-9ae2dfecbbc1", status: "pending" as const };
     writeFileSync(path.join(ctx.dir, "records", `${stale.id}.json`), JSON.stringify(stale));
-    expect(await ctx.pipeline.approve(stale.id, { ...job, expectCurrent: record.id })).toMatchObject({ current: false, superseded: true });
+    // KBOB is unreachable: the decision does not depend on it, so it is not asked.
+    const offline = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
+    expect(await offline.approve(stale.id, { ...job, expectCurrent: record.id })).toMatchObject({ current: false, superseded: true });
     const state = await ctx.pipeline.getState();
     expect(state.current?.id).toBe(record.id);
     expect(state.versions.find((v) => v.id === record.id)?.superseded).toBeUndefined();

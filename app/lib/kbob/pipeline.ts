@@ -393,16 +393,19 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // Ingest order says nothing about which of two files under one label is KBOB's latest:
         // a slow download or a delayed listing finishes last. Ask KBOB.
         // "unless-older" waits for KBOB when the label is shared; other modes never ask.
-        const askKbob = unlessOlder && sameLabel.length > 0;
-        const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
-        const replaced = served !== null && served !== found.sha256;
         const holders = sameLabel.filter((v) => v.status === "approved" && !v.superseded);
         const labelHeld = holders.length > 0;
+        // Revision of a holder relative to this record when it holds the same file, else NaN.
+        const revisionGap = (h: VersionRecord) => (h.sha256 === found.sha256 ? parserRevisionOf(h.id) - parserRevisionOf(found.id) : NaN);
+        // An earlier parser revision of a file never takes the label or current back from a later one in the job,
+        // whatever KBOB serves, so KBOB is not asked.
+        const outdated = unlessOlder && holders.some((h) => revisionGap(h) > 0);
+        const askKbob = unlessOlder && sameLabel.length > 0 && !outdated;
+        const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
+        const replaced = served !== null && served !== found.sha256;
         // Holders that are only earlier parser revisions of this same file do not block it.
-        const sameFileOlder = labelHeld && holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id));
+        const sameFileOlder = labelHeld && holders.every((h) => revisionGap(h) < 0);
         const blocked = labelHeld && !sameFileOlder;
-        // An earlier parser revision of a file never takes the label or current back from a later one in the job.
-        const outdated = unlessOlder && holders.some((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) > parserRevisionOf(found.id));
         // Unless KBOB serves this file, a held label blocks "unless-older" (earlier revisions of this file do not count
         // when KBOB lists no file for the label). A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
@@ -415,7 +418,7 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // them is current and stays current: a current record keeps what it had.
         const reread = sameFileOlder && (makeCurrent || !holders.some((h) => h.id === state.current?.id));
         const labelsFile =
-          outdated ? false : served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded);
+          !outdated && (served !== null ? !replaced : reread || (!unlessOlder && makeCurrent) || !labelHeld || (wasCurrent && !found.superseded));
         const record: VersionRecord = { ...found, status: "approved", superseded: labelsFile ? undefined : true };
         // The other approved files under its label are its past. One write in KV (MULTI) with the
         // approval: a failure leaves the record pending, so the job can be re-run. fileStore writes
