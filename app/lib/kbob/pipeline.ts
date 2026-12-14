@@ -370,7 +370,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      * - Otherwise (other modes, which never ask KBOB, or a label KBOB no longer lists), a record
      *   takes its label if it is made current without "unless-older" or no other approved file holds the label, and
      *   is `superseded` otherwise. `"unless-older"` makes it current only if its label is not older than
-     *   current's and no other approved file holds the label. A current record keeps what it had.
+     *   current's and no other approved file holds the label (earlier parser revisions of the same file do not
+     *   count here). A current record keeps what it had.
      *   To move a held label without asking KBOB, make the right file current, then current again
      *   what should be current. Exception: a later parser revision of the same file (same sha256, see
      *   PARSER_REVISION) takes the label from its earlier revisions, unless one of them stays current.
@@ -400,9 +401,10 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         // Holders that are only earlier parser revisions of this same file do not block it.
         const sameFileOlder = labelHeld && holders.every((h) => h.sha256 === found.sha256 && parserRevisionOf(h.id) < parserRevisionOf(found.id));
         const blocked = labelHeld && !sameFileOlder;
-        // Unless KBOB serves this file, a held label blocks "unless-older". A file KBOB replaced becomes current only with nothing current and a free label.
+        // Unless KBOB serves this file, a held label blocks "unless-older" (earlier revisions of this file do not count
+        // when KBOB lists no file for the label). A file KBOB replaced becomes current only with nothing current and a free label.
         const makeCurrent = unlessOlder
-          ? notOlder && (served !== null ? !replaced || (!state.current && !blocked) : !blocked)
+          ? notOlder && (served !== null ? !replaced || (!state.current && !labelHeld) : !blocked)
           : options.current !== false;
         const wasCurrent = found.id === state.current?.id;
         // KBOB's answer decides the label. Without one: an admin making it current, or a free label, takes it;
