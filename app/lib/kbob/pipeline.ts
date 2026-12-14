@@ -365,7 +365,8 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
      *
      * Which file answers for a label (label reads, after current moves on):
      * - `"unless-older"` never lets an earlier parser revision of a file that has an approved later revision take
-     *   the label or become current; that is decided from the stored records alone.
+     *   the label or become current; that is decided from the stored records alone. Exception: re-approving the
+     *   current record while it holds its label goes on to the rules below.
      * - Otherwise `"unless-older"`, when another record shares the label, asks KBOB. The file KBOB serves takes the label
      *   and its approved siblings are marked `superseded`. A file KBOB replaced is `superseded`; it
      *   becomes current only if nothing is current and no other approved file holds the label.
@@ -401,8 +402,9 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
         const revisionGap = (h: VersionRecord) => (h.sha256 === found.sha256 ? parserRevisionOf(h.id) - parserRevisionOf(found.id) : NaN);
         // An earlier parser revision of a file never takes the label or current back from a later one in the job,
         // whatever KBOB serves, so KBOB is not asked.
-        // A current record keeps what it had.
-        const outdated = unlessOlder && found.id !== state.current?.id && sameLabel.some((v) => v.status === "approved" && revisionGap(v) > 0);
+        // A current record that holds its label keeps what it had (admin re-approve; the job only approves pending records).
+        const keepsLabel = found.id === state.current?.id && !found.superseded;
+        const outdated = unlessOlder && !keepsLabel && sameLabel.some((v) => v.status === "approved" && revisionGap(v) > 0);
         const askKbob = unlessOlder && sameLabel.length > 0 && !outdated;
         const served = askKbob ? await servedSha256(found.version) : null; // null: not asked, or not listed
         const replaced = served !== null && served !== found.sha256;

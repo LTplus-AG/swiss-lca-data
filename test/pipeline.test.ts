@@ -241,13 +241,16 @@ describe("KBOB update path", () => {
     await ctx.pipeline.check(); // stores r2 as pending again
     await ctx.pipeline.approve(record.id, { current: false }); // r2 approved but superseded, r1 current
     expect((await ctx.pipeline.getState()).versions.find((v) => v.id === record.id)).toMatchObject({ superseded: true });
-    // Re-approving the current r1 in the job keeps it current and labelled.
+    // An admin re-approving the current r1 with "unless-older" (the job only approves pending records) keeps it current and labelled.
     expect(await ctx.pipeline.approve(old.id, { current: "unless-older" })).toMatchObject({ current: true, superseded: false });
     // Once r1 is no longer current, the job cannot bring it back.
     writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: record.id }));
     const offline = setup({ [KBOB_PAGE_URL]: () => new Response("down", { status: 503 }) }, ctx.dir).pipeline;
     expect(await offline.approve(old.id, { current: "unless-older" })).toMatchObject({ current: false, superseded: true });
     expect((await offline.getState()).current?.id).toBe(record.id);
+    // A current r1 that no longer holds its label cannot take it back either.
+    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+    expect(await offline.approve(old.id, { current: "unless-older" })).toMatchObject({ superseded: true });
   });
 
   it("leaves the label with a current older revision when the re-read is approved without becoming current", async () => {
