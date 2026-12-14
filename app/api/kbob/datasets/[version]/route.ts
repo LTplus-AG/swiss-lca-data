@@ -47,8 +47,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
 /** If-None-Match uses weak comparison (RFC 9110 13.1.2): `*`, or any listed tag with or without `W/`. */
 function matches(header: string | null, etag: string) {
   if (!header) return false;
-  const tags = header.split(",").map((t) => t.trim().replace(/^W\//, ""));
-  return tags.includes("*") || tags.includes(etag);
+  if (header.trim() === "*") return true;
+  // Quoted tags may contain commas, so read the tags themselves rather than splitting on commas.
+  return [...header.matchAll(/(?:W\/)?("[^"]*")/g)].some(([, tag]) => tag === etag);
 }
 
 /** A stored record never changes, so a warm function builds each record's document once. */

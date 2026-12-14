@@ -114,6 +114,7 @@ describe("GET /api/kbob/datasets/<key>", () => {
     expect((await fetchDoc("9.0", { "if-none-match": `W/${etag}` })).status).toBe(304);
     expect((await fetchDoc("9.0", { "if-none-match": "*" })).status).toBe(304);
     expect((await fetchDoc("9.0", { "if-none-match": '"other"' })).status).toBe(200);
+    expect((await fetchDoc("9.0", { "if-none-match": '"a,*,b"' })).status).toBe(200); // a comma inside one tag
     expect((await fetchDoc("2009-1-2022-v9.0")).headers.get("etag")).toBe(etag); // same document
   });
 
