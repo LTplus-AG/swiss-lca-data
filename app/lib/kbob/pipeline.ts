@@ -439,11 +439,13 @@ export function createKbobPipeline(deps: KbobPipelineDeps) {
     },
 
     /** Both stored files of one approved record, read from one state snapshot. Null when there is none. */
-    async getStoredFiles(ref: string): Promise<{ record: VersionRecord; dataset: KbobDataset; legacy: LegacyMaterial[] } | null> {
-      const record = await resolve(ref);
-      if (!record) return null;
+    /** The approved record a label or id names (current for "current"), without its files. */
+    getRecord: resolve,
+
+    /** Both stored files of a record from getRecord. */
+    async getStoredFiles(record: VersionRecord): Promise<{ dataset: KbobDataset; legacy: LegacyMaterial[] }> {
       const [dataset, legacy] = await Promise.all([store.getDataset(record), store.getLegacy(record)]);
-      return { record, dataset: stored(record, dataset), legacy: stored(record, legacy) };
+      return { dataset: stored(record, dataset), legacy: stored(record, legacy) };
     },
 
     /** Materials in the pre-v1 shape, for /api/kbob/materials and the data explorer. */

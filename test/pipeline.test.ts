@@ -170,15 +170,20 @@ describe("KBOB update path", () => {
     expect((await ctx.pipeline.check()).changes).toBeUndefined(); // a known file has nothing new to compare
   });
 
-  it("re-reads a file stored by an older parser revision as a new pending record", async () => {
-    const { record } = await ctx.pipeline.check();
-    expect(record.id).toMatch(/^9\.0-9ae2dfecbbc1-r2$/);
-    // Turn the stored record into what parser revision 1 left behind: same file, the old id, approved and current.
+  /** Turn a stored record into what parser revision 1 left behind: same file, the old id, approved and current. */
+  const storeAsRevisionOne = (record: { id: string }) => {
     const records = path.join(ctx.dir, "records");
     const old = { ...record, id: "9.0-9ae2dfecbbc1", status: "approved" as const };
     rmSync(path.join(records, `${record.id}.json`));
     writeFileSync(path.join(records, `${old.id}.json`), JSON.stringify(old));
     writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+    return old;
+  };
+
+  it("re-reads a file stored by an older parser revision as a new pending record", async () => {
+    const { record } = await ctx.pipeline.check();
+    expect(record.id).toMatch(/^9\.0-9ae2dfecbbc1-r2$/);
+    const old = storeAsRevisionOne(record);
 
     const again = await ctx.pipeline.check();
     expect(again).toMatchObject({ status: "source-changed", record: { id: record.id, status: "pending" }, baseline: old.id });
@@ -191,19 +196,14 @@ describe("KBOB update path", () => {
 
   it("lets a re-read of an older label take the label when approved without becoming current", async () => {
     const { record } = await ctx.pipeline.check();
-    const records = path.join(ctx.dir, "records");
-    const old = { ...record, id: "9.0-9ae2dfecbbc1", status: "approved" as const };
-    rmSync(path.join(records, `${record.id}.json`));
-    writeFileSync(path.join(records, `${old.id}.json`), JSON.stringify(old));
-    // Something else is current; the re-read 9.0 is approved as a backfill.
-    writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: old.id }));
+    const old = storeAsRevisionOne(record);
     const again = await ctx.pipeline.check();
+    // Point current at no record, so the approval below runs as a backfill of a label that is not current.
     writeFileSync(path.join(ctx.dir, "current.json"), JSON.stringify({ id: "none" }));
     expect(await ctx.pipeline.approve(again.record.id, { current: false })).toMatchObject({ current: false, superseded: false });
     const state = await ctx.pipeline.getState();
     expect(state.versions.find((v) => v.id === old.id)).toMatchObject({ superseded: true });
-    expect((await ctx.pipeline.getDataset("9.0"))).not.toBeNull();
-    expect((await ctx.pipeline.getStoredFiles("9.0"))!.record.id).toBe(record.id);
+    expect((await ctx.pipeline.getRecord("9.0"))!.id).toBe(record.id);
   });
 
   it("lets the approval job act only on pending records", async () => {

@@ -1,5 +1,4 @@
 import type { IndicatorKey, KbobDataset, KbobMaterial, LegacyMaterial } from "./dataset";
-import { normalizeVersion } from "./publications";
 
 /**
  * The `lcadata/dataset@1` document that @ifc-lite/lca parses (`parseDataset`).
@@ -44,7 +43,7 @@ const EDITION_PREFIX = "2009-1-2022-v";
 /** The KBOB label an edition key names: "2009-1-2022-v9.0" and "9.0" give "9.0". Null for anything else. */
 export function kbobLabel(key: string): string | null {
   const label = key.startsWith(EDITION_PREFIX) ? key.slice(EDITION_PREFIX.length) : key;
-  return /^\d+(\.\d+)*$/.test(label) && normalizeVersion(label) === label ? label : null;
+  return /^\d+(\.\d+)+$/.test(label) ? label : null;
 }
 
 const editionKey = (label: string) => `${EDITION_PREFIX}${label}`;

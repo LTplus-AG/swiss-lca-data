@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { kbob, PARSER_REVISION, parserRevisionOf, UnknownVersionError, type KbobDataset, type LegacyMaterial } from "@/lib/kbob";
+import { kbob, PARSER_REVISION, parserRevisionOf, UnknownVersionError, type VersionRecord } from "@/lib/kbob";
 import { kbobLabel, toLcaDataset } from "@/lib/kbob/lcadata";
 import { errorResponse } from "@/api/kbob/lib/respond";
 
@@ -20,18 +20,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
     const latest = key === "current" || key === "latest";
     const label = latest ? "current" : kbobLabel(key);
     if (!label) throw new UnknownVersionError(key);
-    const files = await kbob().getStoredFiles(label);
+    const record = await kbob().getRecord(label);
     // As loadMaterials: no current version is a fault (500), never an answer clients might cache.
-    if (!files) throw latest ? new Error("No approved KBOB version is current yet.") : new UnknownVersionError(key);
+    if (!record) throw latest ? new Error("No approved KBOB version is current yet.") : new UnknownVersionError(key);
     // Older parser revisions stored wrong density units and footnote marks in names. Serve nothing
     // rather than that; the file needs re-ingesting and approving (README "Dataset documents").
-    if (parserRevisionOf(files.record.id) < PARSER_REVISION) {
+    // The legacy materials routes keep serving such records unchanged: their clients predate this fix.
+    if (parserRevisionOf(record.id) < PARSER_REVISION) {
       return Response.json(
-        { success: false, error: `KBOB ${files.dataset.source.version} was read by an older parser and awaits re-ingest (${files.record.id}).` },
+        { success: false, error: `KBOB ${record.version} was read by an older parser and awaits re-ingest (${record.id}).` },
         { status: 503, headers: { "Retry-After": "3600" } },
       );
     }
-    const { body, etag } = built(files);
+    const { body, etag } = await built(record);
     const headers = { ETag: etag, "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" };
     if (request.headers.get("if-none-match")?.split(/\s*,\s*/).includes(etag)) return new Response(null, { status: 304, headers });
     return new Response(body, { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
@@ -43,9 +44,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ vers
 /** A stored record never changes, so a warm function builds each record's document once. */
 const documents = new Map<string, { body: string; etag: string }>();
 
-function built({ record, dataset, legacy }: { record: { id: string }; dataset: KbobDataset; legacy: LegacyMaterial[] }) {
+async function built(record: VersionRecord) {
   let doc = documents.get(record.id);
   if (!doc) {
+    const { dataset, legacy } = await kbob().getStoredFiles(record);
     const body = JSON.stringify(toLcaDataset(dataset, legacy));
     doc = { body, etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"` };
     documents.set(record.id, doc);
