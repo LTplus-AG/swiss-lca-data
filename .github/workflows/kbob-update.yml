@@ -10,6 +10,7 @@ name: KBOB update
 on:
   schedule:
     # Off the hour: GitHub drops scheduled runs under load, worst at :00.
+    # GitHub registers a schedule only when a push to main changes this file.
     - cron: "17 5 * * *" # 06:17 CET, 07:17 CEST
   workflow_dispatch:
     inputs:
