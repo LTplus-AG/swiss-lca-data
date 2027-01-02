@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { parse, type DefaultTreeAdapterTypes as Html } from "parse5";
 
 export const KBOB_PAGE_URL = "https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich";
 
@@ -22,16 +22,16 @@ const MONTHS: Record<string, string> = {
  * "Download Ökobilanzdaten im Baubereich (Version 9.0) . XLSX, 605.13 kB, 14. Juli 2026".
  */
 export function findPublications(html: string): Publication[] {
-  const $ = cheerio.load(html);
   const byVersion = new Map<string, Publication>();
 
-  $("a[href]").each((_, el) => {
-    const href = $(el).attr("href") ?? "";
-    if (!/\.xlsx(\?|$)/i.test(href)) return;
-    const label = ($(el).attr("aria-label") || $(el).text()).replace(/\s+/g, " ").trim();
-    if (!/Ökobilanzdaten im Baubereich/i.test(label)) return;
+  for (const el of descendants(parse(html))) {
+    if (!("tagName" in el) || el.tagName !== "a") continue;
+    const href = attribute(el, "href");
+    if (href === undefined || !/\.xlsx(\?|$)/i.test(href)) continue;
+    const label = (attribute(el, "aria-label") || textContent(el)).replace(/\s+/g, " ").trim();
+    if (!/Ökobilanzdaten im Baubereich/i.test(label)) continue;
     const version = label.match(/Version\s+(\d+(?:\.\d+)*)/i)?.[1];
-    if (!version) return;
+    if (!version) continue;
 
     const date = label.match(/(\d{1,2})\.\s*([A-Za-zäöüÄÖÜ]+)\s+(\d{4})/);
     const month = date && MONTHS[date[2].toLowerCase()];
@@ -42,9 +42,37 @@ export function findPublications(html: string): Publication[] {
       publishedAt: date && month ? `${date[3]}-${month}-${date[1].padStart(2, "0")}` : null,
     };
     if (!byVersion.has(publication.version)) byVersion.set(publication.version, publication);
-  });
+  }
 
   return [...byVersion.values()].sort((a, b) => compareVersions(b.version, a.version));
+}
+
+/** Every node below `root` in document order, including the content of `<template>`. */
+function descendants(root: Html.ParentNode): Html.ChildNode[] {
+  const children = (node: Html.Node): Html.ChildNode[] =>
+    "content" in node ? node.content.childNodes : "childNodes" in node ? node.childNodes : [];
+  const found: Html.ChildNode[] = [];
+  const stack = children(root).slice().reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    found.push(node);
+    const below = children(node);
+    for (let i = below.length - 1; i >= 0; i--) stack.push(below[i]);
+  }
+  return found;
+}
+
+/** An SVG link can carry both `href` and `xlink:href`; the later one wins. */
+function attribute(el: Html.Element, name: string): string | undefined {
+  let value: string | undefined;
+  for (const attr of el.attrs) if (attr.name === name) value = attr.value;
+  return value;
+}
+
+function textContent(el: Html.Element): string {
+  return descendants(el)
+    .map((node) => (node.nodeName === "#text" ? (node as Html.TextNode).value : ""))
+    .join("");
 }
 
 /** "6" -> "6.0", so the same release is never stored twice under two names. */
