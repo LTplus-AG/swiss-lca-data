@@ -30,6 +30,33 @@ describe("findPublications on the KBOB page as of 2026-12-13", () => {
   });
 });
 
+describe("findPublications on other markup", () => {
+  const label = "Ökobilanzdaten im Baubereich (Version 9.0)";
+
+  it("falls back to the link text when there is no aria-label", () => {
+    const html = `<a href="/a.xlsx?x=1&amp;y=2"><b>&Ouml;kobilanzdaten</b><!-- note --> im\n<span>Baubereich</span> (Version 9.0)</a>`;
+    expect(findPublications(html)).toEqual([
+      { version: "9.0", title: label, url: "https://www.kbob.admin.ch/a.xlsx?x=1&y=2", publishedAt: null },
+    ]);
+  });
+
+  it("keeps the first link of a version, in document order", () => {
+    const html = `<div><ul><li><a href="/first.xlsx">${label}</a></li></ul></div><a href="/second.xlsx">${label}</a>`;
+    expect(findPublications(html).map((p) => p.url)).toEqual(["https://www.kbob.admin.ch/first.xlsx"]);
+  });
+
+  it("reads links inside templates and ignores those in scripts and comments", () => {
+    expect(findPublications(`<template><a href="/t.xlsx">${label}</a></template>`)).toHaveLength(1);
+    expect(findPublications(`<script>'<a href="/s.xlsx">${label}</a>'</script><!-- <a href="/c.xlsx">${label}</a> -->`)).toEqual([]);
+    expect(findPublications(`<a aria-label="${label}">no link</a>`)).toEqual([]);
+  });
+
+  it("survives very deep nesting", () => {
+    const html = `${"<div>".repeat(5000)}<a href="/d.xlsx">${"<span>".repeat(5000)}${label}`;
+    expect(findPublications(html)).toHaveLength(1);
+  });
+});
+
 describe("version helpers", () => {
   it("compares numerically per segment", () => {
     expect(["8.0", "9.0", "8.02", "10.0", "6.2"].sort(compareVersions)).toEqual(["6.2", "8.0", "8.02", "9.0", "10.0"]);
