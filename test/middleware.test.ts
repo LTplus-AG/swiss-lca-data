@@ -18,6 +18,11 @@ describe("API middleware", () => {
     const res = middleware(req("/api/kbob/materials"));
     expect(res.headers.get("x-middleware-next")).toBe("1");
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
+
+    const oeko = middleware(req("/api/oekobaudat/releases/OBD_2024_III"));
+    expect(oeko.headers.get("x-middleware-next")).toBe("1");
+    expect(oeko.headers.get("access-control-allow-origin")).toBe("*");
+    expect(oeko.headers.get("access-control-expose-headers")).toContain("X-Oekobaudat-Sha256");
   });
 
   it("answers preflight requests", () => {

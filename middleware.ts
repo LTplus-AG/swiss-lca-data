@@ -12,7 +12,8 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, X-API-Key, Content-Type, If-None-Match",
-  "Access-Control-Expose-Headers": "ETag, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset",
+  "Access-Control-Expose-Headers":
+    "ETag, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Oekobaudat-Release, X-Oekobaudat-Sha256, X-Oekobaudat-Retrieved-At, X-Oekobaudat-Source, X-Oekobaudat-Terms",
   "Access-Control-Max-Age": "86400",
 };
 

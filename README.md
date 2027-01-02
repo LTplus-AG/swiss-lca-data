@@ -78,9 +78,23 @@ For detailed API documentation, visit `/api-access` in the web application.
 
 Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTING.md) before submitting a pull request.
 
-## Data Source
+## Data Sources
 
-This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegenschaftsorgane der öffentlichen Bauherren). The data is not created or verified by us. For more information, visit [KBOB: Ökobilanzdaten im Baubereich](https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich).
+- **KBOB**: This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegenschaftsorgane der öffentlichen Bauherren). The data is not created or verified by us. For more information, visit [KBOB: Ökobilanzdaten im Baubereich](https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich).
+- **ÖKOBAUDAT**: This application also mirrors pinned official CSV releases of [BMWSB / BBSR ÖKOBAUDAT](https://www.oekobaudat.de/) byte-for-byte without modification. lcadata.ch is not affiliated with BMWSB or BBSR. See [ÖKOBAUDAT Terms of Use](https://www.oekobaudat.de/en/guidance/data-users.html) (data is intended for whole-building LCA only, not individual building products).
+
+## Unmodified ÖKOBAUDAT releases
+
+- `GET /api/oekobaudat/releases`: JSON index of hosted releases with `release`, `uuid`, `releaseDate`, `retrievedAt`, `sha256`, `sizeBytes`, `gzipSizeBytes`, `sourceName`, `sourceUrl`, `termsUrl`, `scopeNote`, and `affiliationNotice`.
+- `GET /api/oekobaudat/releases/<release>` (e.g. `OBD_2024_III`): serves the official ÖKOBAUDAT CSV **unmodified, byte-for-byte** with CORS (`Access-Control-Allow-Origin: *`), immutable caching (`public, max-age=31536000, s-maxage=31536000, immutable`), `ETag`, provenance headers (`X-Oekobaudat-*`), and compressed transfer (`Content-Encoding: gzip`) when the client accepts `gzip`. Pass `?meta=1` for that release's JSON metadata record.
+- No ÖKOBAUDAT data files are committed to Git. Upload a pinned release into Vercel Blob + KV (or a local store via `OEKOBAUDAT_STORE_DIR` / `KBOB_STORE_DIR`) with:
+
+```bash
+npm run oekobaudat -- upload OBD_2024_III --file /path/to/OBD_2024_III.csv
+npm run oekobaudat -- list
+```
+
+The uploader verifies the SHA-256 against the pinned digest in `app/lib/oekobaudat/releases.ts` and verifies lossless gzip round-trip identity before writing to storage.
 
 ## Dataset documents for clients
 
