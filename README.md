@@ -81,7 +81,7 @@ Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTIN
 ## Data Sources
 
 - **KBOB**: This application uses data from KBOB (Koordinationskonferenz der Bau- und Liegenschaftsorgane der öffentlichen Bauherren). The data is not created or verified by us. For more information, visit [KBOB: Ökobilanzdaten im Baubereich](https://www.kbob.admin.ch/de/oekobilanzdaten-im-baubereich).
-- **ÖKOBAUDAT**: This application also mirrors pinned official CSV releases of [BMWSB / BBSR ÖKOBAUDAT](https://www.oekobaudat.de/) byte-for-byte without modification. lcadata.ch is not affiliated with BMWSB or BBSR. See [ÖKOBAUDAT Terms of Use](https://www.oekobaudat.de/en/guidance/data-users.html) (data is intended for whole-building LCA only, not individual building products).
+- **ÖKOBAUDAT**: This application also mirrors pinned official CSV releases of [BMWSB / BBSR ÖKOBAUDAT](https://www.oekobaudat.de/) byte-for-byte without modification. lcadata.ch is not affiliated with BMWSB or BBSR. See [ÖKOBAUDAT Terms of Use](https://www.oekobaudat.de/en/guidance/data-users.html) (data is primarily intended for performing life cycle assessment of buildings, not of building products).
 
 ## Unmodified ÖKOBAUDAT releases
 

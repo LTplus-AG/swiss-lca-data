@@ -51,6 +51,18 @@ describe("API middleware", () => {
     // Another client is unaffected.
     expect(middleware(req("/api/kbob/materials", { headers: { "x-real-ip": "198.51.100.1" } })).status).not.toBe(429);
   });
+
+  it("gives ÖKOBAUDAT its own rate-limit counter so it does not consume the KBOB quota for the same IP", () => {
+    const ip = "203.0.113.99";
+    for (let i = 0; i < 300; i++) {
+      expect(middleware(req("/api/oekobaudat/releases/OBD_2024_III", { headers: { "x-real-ip": ip } })).status).not.toBe(429);
+    }
+    expect(middleware(req("/api/oekobaudat/releases/OBD_2024_III", { headers: { "x-real-ip": ip } })).status).toBe(429);
+    // KBOB reads from the same IP still have their full untouched quota.
+    const kbobRes = middleware(req("/api/kbob/materials", { headers: { "x-real-ip": ip } }));
+    expect(kbobRes.status).not.toBe(429);
+    expect(kbobRes.headers.get("x-ratelimit-remaining")).toBe("299");
+  });
 });
 
 describe("next.config", () => {

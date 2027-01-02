@@ -1,12 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
-import { gunzipSync } from "zlib";
+import { gunzipSync, gzipSync } from "zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ChecksumMismatchError,
   ingestOekobaudatRelease,
   OEKOBAUDAT_RELEASES,
+  OEKOBAUDAT_SCOPE_NOTE,
+  oekobaudatVercelStore,
   sha256Hex,
   UnknownOekobaudatReleaseError,
 } from "@/lib/oekobaudat";
@@ -84,7 +86,7 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
     expect(res.headers.get("content-encoding")).toBe("gzip");
     expect(res.headers.get("content-type")).toBe("text/csv; charset=ISO-8859-1");
     expect(res.headers.get("cache-control")).toContain("immutable");
-    expect(res.headers.get("etag")).toBe(`"${SAMPLE_SHA}"`);
+    expect(res.headers.get("etag")).toBe(`"${SAMPLE_SHA}-gzip"`);
     expect(res.headers.get("x-oekobaudat-release")).toBe("OBD_2024_III");
     expect(res.headers.get("x-oekobaudat-sha256")).toBe(SAMPLE_SHA);
     expect(res.headers.get("x-oekobaudat-retrieved-at")).toBe("2027-01-02T10:00:00.000Z");
@@ -117,7 +119,7 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
 
     const notMod = await GET(
       new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
-        headers: { "if-none-match": `"${SAMPLE_SHA}"` },
+        headers: { "if-none-match": `"${SAMPLE_SHA}-raw"` },
       }),
       { params: Promise.resolve({ release: "OBD_2024_III" }) },
     );
@@ -147,5 +149,203 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
       { params: Promise.resolve({ release: "NO_SUCH_RELEASE" }) },
     );
     expect(unknown.status).toBe(404);
+  });
+
+  it("negotiates Accept-Encoding q-values, '*', and returns 406 when no representation is acceptable", async () => {
+    const { GET } = await import("@/api/oekobaudat/releases/[release]/route");
+    const call = (ae: string) =>
+      GET(
+        new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
+          headers: { "accept-encoding": ae },
+        }),
+        { params: Promise.resolve({ release: "OBD_2024_III" }) },
+      );
+
+    // gzip;q=0 must NOT receive gzip.
+    const noGzip = await call("gzip;q=0");
+    expect(noGzip.status).toBe(200);
+    expect(noGzip.headers.get("content-encoding")).toBeNull();
+    expect(Buffer.compare(Buffer.from(await noGzip.arrayBuffer()), SAMPLE_CSV)).toBe(0);
+
+    // identity preferred over gzip.
+    const preferRaw = await call("identity;q=1, gzip;q=0.5");
+    expect(preferRaw.status).toBe(200);
+    expect(preferRaw.headers.get("content-encoding")).toBeNull();
+
+    // '*' accepts gzip.
+    const star = await call("*");
+    expect(star.status).toBe(200);
+    expect(star.headers.get("content-encoding")).toBe("gzip");
+
+    // Nothing acceptable -> 406 Not Acceptable.
+    expect((await call("gzip;q=0, *;q=0")).status).toBe(406);
+    expect((await call("br, *;q=0")).status).toBe(406);
+    expect((await call("gzip;q=0, identity;q=0")).status).toBe(406);
+  });
+
+  it("uses distinct strong ETags per representation (raw, gzip, meta) so If-None-Match never collides", async () => {
+    const { GET } = await import("@/api/oekobaudat/releases/[release]/route");
+    const gzRes = await GET(
+      new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
+        headers: { "accept-encoding": "gzip" },
+      }),
+      { params: Promise.resolve({ release: "OBD_2024_III" }) },
+    );
+    const rawRes = await GET(
+      new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III"),
+      { params: Promise.resolve({ release: "OBD_2024_III" }) },
+    );
+    const metaRes = await GET(
+      new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III?meta=1"),
+      { params: Promise.resolve({ release: "OBD_2024_III" }) },
+    );
+
+    const gzTag = gzRes.headers.get("etag")!;
+    const rawTag = rawRes.headers.get("etag")!;
+    const metaTag = metaRes.headers.get("etag")!;
+    expect(new Set([gzTag, rawTag, metaTag]).size).toBe(3);
+
+    // Sending the gzip ETag on a raw request must NOT return 304.
+    const rawWithGzTag = await GET(
+      new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
+        headers: { "if-none-match": gzTag },
+      }),
+      { params: Promise.resolve({ release: "OBD_2024_III" }) },
+    );
+    expect(rawWithGzTag.status).toBe(200);
+  });
+
+  it("makes HEAD mirror GET for ?meta=1, 307 raw redirect on HTTPS blobs, and 404 for missing stored files", async () => {
+    const { GET, HEAD } = await import("@/api/oekobaudat/releases/[release]/route");
+
+    // HEAD ?meta=1 returns JSON content-type and meta ETag, with empty body.
+    const headMeta = await HEAD(
+      new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III?meta=1", { method: "HEAD" }),
+      { params: Promise.resolve({ release: "OBD_2024_III" }) },
+    );
+    expect(headMeta.status).toBe(200);
+    expect(headMeta.headers.get("content-type")).toContain("application/json");
+    expect(await headMeta.text()).toBe("");
+
+    // Missing file on disk -> 404 for both GET and HEAD.
+    const recPath = path.join(dir, "oekobaudat", "records", "OBD_2024_III.json");
+    const origRecord = JSON.parse(await (await import("fs/promises")).readFile(recPath, "utf8"));
+    const gzFilePath = path.join(dir, origRecord.gzipBlobUrl.replace(/^file:\/\//, ""));
+    const savedGz = await (await import("fs/promises")).readFile(gzFilePath);
+    unlinkSync(gzFilePath);
+    try {
+      const getMissing = await GET(
+        new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
+          headers: { "accept-encoding": "gzip" },
+        }),
+        { params: Promise.resolve({ release: "OBD_2024_III" }) },
+      );
+      const headMissing = await HEAD(
+        new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
+          method: "HEAD",
+          headers: { "accept-encoding": "gzip" },
+        }),
+        { params: Promise.resolve({ release: "OBD_2024_III" }) },
+      );
+      expect(getMissing.status).toBe(404);
+      expect(headMissing.status).toBe(404);
+    } finally {
+      writeFileSync(gzFilePath, savedGz);
+    }
+
+    // Production HTTPS blobUrl -> HEAD raw responds 307 with Location just like GET.
+    const httpsRec = { ...origRecord, blobUrl: "https://blob.example.test/OBD_2024_III.csv" };
+    writeFileSync(recPath, JSON.stringify(httpsRec));
+    try {
+      const headRaw = await HEAD(
+        new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", { method: "HEAD" }),
+        { params: Promise.resolve({ release: "OBD_2024_III" }) },
+      );
+      expect(headRaw.status).toBe(307);
+      expect(headRaw.headers.get("location")).toBe("https://blob.example.test/OBD_2024_III.csv");
+    } finally {
+      writeFileSync(recPath, JSON.stringify(origRecord));
+    }
+  });
+
+  it("uploads sequentially, verifies read-back SHA-256 of both blobs before writing KV, reports leftovers on failure, and retries safely", async () => {
+    const events: string[] = [];
+    const uploaded = new Map<string, Buffer>();
+    const kvRecords = new Map<string, unknown>();
+    let failSecondPut = true;
+    let corruptGzipReadback = false;
+
+    const store = oekobaudatVercelStore({
+      put: async (pathname, body) => {
+        events.push(`put:${pathname}`);
+        if (pathname.endsWith(".csv.gz") && failSecondPut) {
+          throw new Error("simulated blob failure on gzip upload");
+        }
+        const url = `https://blob.test/${pathname}`;
+        uploaded.set(url, Buffer.isBuffer(body) ? body : Buffer.from(body as Uint8Array));
+        return { url };
+      },
+      fetch: async (input) => {
+        const url = String(input);
+        events.push(`get:${url}`);
+        const bytes = uploaded.get(url);
+        if (!bytes) return new Response(null, { status: 404 });
+        if (corruptGzipReadback && url.endsWith(".csv.gz")) {
+          return new Response(gzipSync(Buffer.from("corrupted")), { status: 200 });
+        }
+        return new Response(new Uint8Array(bytes), { status: 200 });
+      },
+      kv: {
+        hgetall: async () => Object.fromEntries(kvRecords),
+        hget: async (_k, f) => kvRecords.get(f) ?? null,
+        hset: async (_k, entries) => {
+          events.push("kv:hset");
+          for (const [k, v] of Object.entries(entries)) kvRecords.set(k, v);
+          return 1;
+        },
+      },
+    });
+
+    const meta = {
+      release: "OBD_2024_III",
+      uuid: "bca3670a-8dcf-44d0-be1f-0633d9ba1a75",
+      releaseDate: "2026-11-13",
+      retrievedAt: "2027-01-02T10:00:00.000Z",
+      sha256: SAMPLE_SHA,
+      sizeBytes: SAMPLE_CSV.byteLength,
+      gzipSizeBytes: gzipSync(SAMPLE_CSV).byteLength,
+      contentType: "text/csv; charset=ISO-8859-1",
+      sourceName: "BMWSB / BBSR ÖKOBAUDAT",
+      sourceUrl: "https://oekobaudat.de/test",
+      termsUrl: "https://www.oekobaudat.de/en/guidance/data-users.html",
+      scopeNote: OEKOBAUDAT_SCOPE_NOTE,
+    };
+
+    // 1) Half-finished upload: raw succeeds, gzip fails -> KV NOT written, leftover raw URL reported.
+    await expect(store.putRelease(meta, SAMPLE_CSV, gzipSync(SAMPLE_CSV))).rejects.toThrow(/leftover.*\.csv/i);
+    expect(kvRecords.size).toBe(0);
+
+    // 2) Corrupt read-back verification -> KV NOT written, both leftover URLs reported.
+    failSecondPut = false;
+    corruptGzipReadback = true;
+    await expect(store.putRelease(meta, SAMPLE_CSV, gzipSync(SAMPLE_CSV))).rejects.toThrow(/leftover/i);
+    expect(kvRecords.size).toBe(0);
+
+    // 3) Retry succeeds safely (fresh attempt path), uploads sequentially, verifies both before kv:hset.
+    corruptGzipReadback = false;
+    events.length = 0;
+    const saved = await store.putRelease(meta, SAMPLE_CSV, gzipSync(SAMPLE_CSV));
+    expect(saved.blobUrl).toMatch(/^https:\/\/blob\.test\//);
+    expect(kvRecords.has("OBD_2024_III")).toBe(true);
+    expect(events[0]).toMatch(/^put:.*\.csv$/);
+    expect(events[1]).toMatch(/^put:.*\.csv\.gz$/);
+    expect(events[2]).toMatch(/^get:.*\.csv$/);
+    expect(events[3]).toMatch(/^get:.*\.csv\.gz$/);
+    expect(events[4]).toBe("kv:hset");
+  });
+
+  it("uses official BMWSB/BBSR primary-purpose wording in scopeNote without overstating 'only'", () => {
+    expect(OEKOBAUDAT_SCOPE_NOTE).toMatch(/primarily intended for performing life cycle assessment of buildings/i);
+    expect(OEKOBAUDAT_SCOPE_NOTE).not.toMatch(/\bonly\b/i);
   });
 });

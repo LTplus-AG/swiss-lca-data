@@ -1,8 +1,9 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { createReadStream, promises as fs } from "fs";
 import path from "path";
 import { Readable } from "stream";
-import type { OekobaudatReleaseRecord } from "./releases";
+import { gunzipSync } from "zlib";
+import { ChecksumMismatchError, type OekobaudatReleaseRecord } from "./releases";
 
 /**
  * Storage for immutable, unmodified ÖKOBAUDAT release CSVs and their metadata records.
@@ -20,8 +21,22 @@ export interface OekobaudatStore {
   openStream(record: OekobaudatReleaseRecord, encoding: "raw" | "gzip"): Promise<ReadableStream<Uint8Array> | null>;
 }
 
-const releasePrefix = (release: string, sha256: string) =>
-  `oekobaudat/v1/${release}-${sha256.slice(0, 12)}`;
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+/** Fresh attempt directory per upload so retries after a half-finished upload never collide. */
+const attemptPrefix = (release: string, sha256Hex: string) =>
+  `oekobaudat/v1/${release}-${sha256Hex.slice(0, 12)}/${randomUUID()}`;
+
+function verifyReadback(release: string, expectedSha: string, rawBytes: Buffer, gzipBytes: Buffer): void {
+  const actualRaw = sha256(rawBytes);
+  if (actualRaw !== expectedSha) {
+    throw new ChecksumMismatchError(`${release} (uploaded raw read-back)`, expectedSha, actualRaw);
+  }
+  const actualUnpacked = sha256(gunzipSync(gzipBytes));
+  if (actualUnpacked !== expectedSha) {
+    throw new ChecksumMismatchError(`${release} (uploaded gzip read-back)`, expectedSha, actualUnpacked);
+  }
+}
 
 export function oekobaudatFileStore(dir: string): OekobaudatStore {
   const file = (...parts: string[]) => path.join(dir, ...parts);
@@ -57,11 +72,24 @@ export function oekobaudatFileStore(dir: string): OekobaudatStore {
     getRecord: (release) => readJson<OekobaudatReleaseRecord>(file("oekobaudat", "records", `${release}.json`)),
 
     async putRelease(meta, rawBytes, gzipBytes) {
-      const prefix = releasePrefix(meta.release, meta.sha256);
+      const prefix = attemptPrefix(meta.release, meta.sha256);
       const rawRel = `${prefix}/${meta.release}.csv`;
       const gzRel = `${prefix}/${meta.release}.csv.gz`;
-      await writeAtomic(file(rawRel), rawBytes);
-      await writeAtomic(file(gzRel), gzipBytes);
+      const written: string[] = [];
+      try {
+        await writeAtomic(file(rawRel), rawBytes);
+        written.push(`file://${rawRel}`);
+        await writeAtomic(file(gzRel), gzipBytes);
+        written.push(`file://${gzRel}`);
+        const readRaw = await fs.readFile(file(rawRel));
+        const readGz = await fs.readFile(file(gzRel));
+        verifyReadback(meta.release, meta.sha256, readRaw, readGz);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `${msg}${written.length > 0 ? ` (leftover uploaded files: ${written.join(", ")})` : ""}`,
+        );
+      }
       const record: OekobaudatReleaseRecord = {
         ...meta,
         blobUrl: `file://${rawRel}`,
@@ -86,49 +114,93 @@ export function oekobaudatFileStore(dir: string): OekobaudatStore {
 
 const RELEASES_KEY = "oekobaudat:v1:releases";
 
-/** Vercel KV holds release records; Vercel Blob holds the immutable CSV and gzip blobs. */
-export function oekobaudatVercelStore(): OekobaudatStore {
-  const kv = async () => (await import("@vercel/kv")).kv;
+export interface VercelStoreDeps {
+  put?: (
+    pathname: string,
+    body: Buffer,
+    options: { access: "public"; contentType: string; addRandomSuffix: boolean; cacheControlMaxAge: number },
+  ) => Promise<{ url: string }>;
+  fetch?: typeof fetch;
+  kv?: {
+    hgetall<T>(key: string): Promise<T | null>;
+    hget<T>(key: string, field: string): Promise<T | null>;
+    hset(key: string, entries: Record<string, unknown>): Promise<number>;
+  };
+}
+
+/**
+ * Vercel KV holds release records; Vercel Blob holds the immutable CSV and gzip blobs.
+ * Uploads sequentially into a fresh attempt prefix, downloads and SHA-256 verifies both
+ * blobs (raw and unpacked gzip), and writes KV only after both checks pass.
+ */
+export function oekobaudatVercelStore(deps: VercelStoreDeps = {}): OekobaudatStore {
+  const getKv = async () => deps.kv ?? (await import("@vercel/kv")).kv;
+  const getPut = async () => deps.put ?? (await import("@vercel/blob")).put;
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+
+  const downloadBuffer = async (url: string): Promise<Buffer> => {
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`Blob read-back ${url} failed: HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  };
 
   return {
     async listRecords() {
-      const map = await (await kv()).hgetall<Record<string, OekobaudatReleaseRecord>>(RELEASES_KEY);
+      const map = await (await getKv()).hgetall<Record<string, OekobaudatReleaseRecord>>(RELEASES_KEY);
       return Object.values(map ?? {}).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
     },
 
     async getRecord(release) {
-      return (await (await kv()).hget<OekobaudatReleaseRecord>(RELEASES_KEY, release)) ?? null;
+      return (await (await getKv()).hget<OekobaudatReleaseRecord>(RELEASES_KEY, release)) ?? null;
     },
 
     async putRelease(meta, rawBytes, gzipBytes) {
-      const { put } = await import("@vercel/blob");
-      const prefix = releasePrefix(meta.release, meta.sha256);
-      const [rawBlob, gzBlob] = await Promise.all([
-        put(`${prefix}/${meta.release}.csv`, rawBytes, {
+      const put = await getPut();
+      const prefix = attemptPrefix(meta.release, meta.sha256);
+      const uploadedUrls: string[] = [];
+      let rawUrl: string;
+      let gzUrl: string;
+
+      try {
+        const rawBlob = await put(`${prefix}/${meta.release}.csv`, rawBytes, {
           access: "public",
           contentType: meta.contentType,
           addRandomSuffix: false,
           cacheControlMaxAge: 31536000,
-        }),
-        put(`${prefix}/${meta.release}.csv.gz`, gzipBytes, {
+        });
+        rawUrl = rawBlob.url;
+        uploadedUrls.push(rawUrl);
+
+        const gzBlob = await put(`${prefix}/${meta.release}.csv.gz`, gzipBytes, {
           access: "public",
           contentType: "application/octet-stream",
           addRandomSuffix: false,
           cacheControlMaxAge: 31536000,
-        }),
-      ]);
+        });
+        gzUrl = gzBlob.url;
+        uploadedUrls.push(gzUrl);
+
+        const readRaw = await downloadBuffer(rawUrl);
+        const readGz = await downloadBuffer(gzUrl);
+        verifyReadback(meta.release, meta.sha256, readRaw, readGz);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const leftover = uploadedUrls.length > 0 ? ` (leftover uploaded blobs: ${uploadedUrls.join(", ")})` : "";
+        throw new Error(`${msg}${leftover}`);
+      }
+
       const record: OekobaudatReleaseRecord = {
         ...meta,
-        blobUrl: rawBlob.url,
-        gzipBlobUrl: gzBlob.url,
+        blobUrl: rawUrl,
+        gzipBlobUrl: gzUrl,
       };
-      await (await kv()).hset(RELEASES_KEY, { [meta.release]: record });
+      await (await getKv()).hset(RELEASES_KEY, { [meta.release]: record });
       return record;
     },
 
     async openStream(record, encoding) {
       const url = encoding === "gzip" ? record.gzipBlobUrl : record.blobUrl;
-      const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      const res = await fetchFn(url, { signal: AbortSignal.timeout(30_000) });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`Blob fetch ${url} failed: ${res.status}`);
       return res.body;

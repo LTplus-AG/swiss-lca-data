@@ -11,7 +11,7 @@ export const OEKOBAUDAT_PORTAL_URL = "https://www.oekobaudat.de/";
 export const OEKOBAUDAT_TERMS_URL = "https://www.oekobaudat.de/en/guidance/data-users.html";
 export const OEKOBAUDAT_AFFILIATION_NOTICE = "lcadata.ch is not affiliated with BMWSB or BBSR.";
 export const OEKOBAUDAT_SCOPE_NOTE =
-  "ÖKOBAUDAT data is intended for whole-building LCA only, not for evaluating individual building products.";
+  "ÖKOBAUDAT data is primarily intended for performing life cycle assessment of buildings, not of building products.";
 
 export interface OekobaudatReleasePin {
   readonly release: string;

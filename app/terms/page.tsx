@@ -37,8 +37,8 @@ export default function TermsPage() {
           <Link href={OEKOBAUDAT_TERMS_URL} className="underline" target="_blank">
             ÖKOBAUDAT&apos;s Terms of Use
           </Link>
-          , ÖKOBAUDAT data is intended for whole-building life cycle assessment only, not for evaluating individual
-          building products; dataset owners remain responsible for the published values.
+          , ÖKOBAUDAT data is primarily intended for performing life cycle assessment of buildings, not of building
+          products; dataset owners remain responsible for the published values.
         </p>
       </section>
 
