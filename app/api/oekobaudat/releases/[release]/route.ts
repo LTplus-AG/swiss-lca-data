@@ -9,6 +9,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const IMMUTABLE_CACHE = "public, max-age=31536000, s-maxage=31536000, immutable";
+const META_CACHE = "public, max-age=300, s-maxage=600, stale-while-revalidate=86400";
 
 type Representation = "raw" | "gzip" | "meta";
 
@@ -104,12 +105,12 @@ async function handleRelease(request: Request, release: string, method: "GET" | 
     const etag = `"${createHash("sha256").update(body, "utf8").digest("hex")}-meta"`;
     const metaHeaders = {
       ETag: etag,
-      "Cache-Control": IMMUTABLE_CACHE,
+      "Cache-Control": META_CACHE,
       "Content-Type": "application/json; charset=utf-8",
       "Content-Length": String(Buffer.byteLength(body, "utf8")),
     };
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
-      return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": IMMUTABLE_CACHE } });
+      return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": META_CACHE } });
     }
     return new Response(isHead ? null : body, { status: 200, headers: metaHeaders });
   }

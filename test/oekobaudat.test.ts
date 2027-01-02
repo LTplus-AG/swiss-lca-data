@@ -208,6 +208,20 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
     const metaTag = metaRes.headers.get("etag")!;
     expect(new Set([gzTag, rawTag, metaTag]).size).toBe(3);
 
+    // CSV keeps the one-year immutable cache; ?meta=1 uses the short cache on both 200 and 304.
+    const expectedMetaCache = "public, max-age=300, s-maxage=600, stale-while-revalidate=86400";
+    expect(gzRes.headers.get("cache-control")).toContain("immutable");
+    expect(rawRes.headers.get("cache-control")).toContain("immutable");
+    expect(metaRes.headers.get("cache-control")).toBe(expectedMetaCache);
+    const meta304 = await GET(
+      new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III?meta=1", {
+        headers: { "if-none-match": metaTag },
+      }),
+      { params: Promise.resolve({ release: "OBD_2024_III" }) },
+    );
+    expect(meta304.status).toBe(304);
+    expect(meta304.headers.get("cache-control")).toBe(expectedMetaCache);
+
     // Sending the gzip ETag on a raw request must NOT return 304.
     const rawWithGzTag = await GET(
       new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III", {
