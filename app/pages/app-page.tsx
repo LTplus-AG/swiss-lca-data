@@ -62,8 +62,18 @@ export default function MainAppPage() {
             className="font-medium underline underline-offset-4"
           >
             KBOB: Ökobilanzdaten im Baubereich
+          </a>{" "}
+          and{" "}
+          <a
+            href="https://www.oekobaudat.de/en/guidance/data-users.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium underline underline-offset-4"
+          >
+            BMWSB / BBSR ÖKOBAUDAT
           </a>
-          .
+          . lcadata.ch mirrors official ÖKOBAUDAT release files unmodified and
+          is not affiliated with KBOB, BMWSB or BBSR.
         </AlertDescription>
       </Alert>
 
