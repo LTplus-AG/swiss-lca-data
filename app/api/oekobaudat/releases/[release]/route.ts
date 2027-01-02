@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import {
   getPinnedOekobaudatRelease,
   oekobaudatStore,
@@ -42,10 +43,13 @@ function negotiateEncoding(header: string | null): "gzip" | "raw" | "not-accepta
     if (!coding) continue;
     let q = 1;
     for (const param of segments.slice(1)) {
-      const m = /^q\s*=\s*([01](?:\.\d{1,3})?)$/i.exec(param);
+      const m = /^q\s*=\s*(.+)$/i.exec(param);
       if (m) {
-        const parsed = Number(m[1]);
-        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) q = parsed;
+        const rawWeight = m[1].trim();
+        if (/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(rawWeight)) {
+          const parsed = Number(rawWeight);
+          if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) q = parsed;
+        }
       }
     }
     const prev = qValues.get(coding);
@@ -96,8 +100,8 @@ async function handleRelease(request: Request, release: string, method: "GET" | 
 
   const url = new URL(request.url);
   if (url.searchParams.get("meta") === "1") {
-    const etag = etagFor(resolved, "meta");
     const body = JSON.stringify(publicReleaseMetadata(resolved));
+    const etag = `"${createHash("sha256").update(body, "utf8").digest("hex")}-meta"`;
     const metaHeaders = {
       ETag: etag,
       "Cache-Control": IMMUTABLE_CACHE,

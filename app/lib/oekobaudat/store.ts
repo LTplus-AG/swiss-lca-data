@@ -122,9 +122,9 @@ export interface VercelStoreDeps {
   ) => Promise<{ url: string }>;
   fetch?: typeof fetch;
   kv?: {
-    hgetall<T>(key: string): Promise<T | null>;
-    hget<T>(key: string, field: string): Promise<T | null>;
-    hset(key: string, entries: Record<string, unknown>): Promise<number>;
+    hgetall(key: string): Promise<Record<string, OekobaudatReleaseRecord> | null>;
+    hget(key: string, field: string): Promise<OekobaudatReleaseRecord | null>;
+    hset(key: string, entries: Record<string, OekobaudatReleaseRecord>): Promise<number>;
   };
 }
 
@@ -134,7 +134,15 @@ export interface VercelStoreDeps {
  * blobs (raw and unpacked gzip), and writes KV only after both checks pass.
  */
 export function oekobaudatVercelStore(deps: VercelStoreDeps = {}): OekobaudatStore {
-  const getKv = async () => deps.kv ?? (await import("@vercel/kv")).kv;
+  const getKv = async () => {
+    if (deps.kv) return deps.kv;
+    const { kv } = await import("@vercel/kv");
+    return {
+      hgetall: (key: string) => kv.hgetall<Record<string, OekobaudatReleaseRecord>>(key),
+      hget: (key: string, field: string) => kv.hget<OekobaudatReleaseRecord>(key, field),
+      hset: (key: string, entries: Record<string, OekobaudatReleaseRecord>) => kv.hset(key, entries),
+    };
+  };
   const getPut = async () => deps.put ?? (await import("@vercel/blob")).put;
   const fetchFn = deps.fetch ?? globalThis.fetch;
 
@@ -146,12 +154,12 @@ export function oekobaudatVercelStore(deps: VercelStoreDeps = {}): OekobaudatSto
 
   return {
     async listRecords() {
-      const map = await (await getKv()).hgetall<Record<string, OekobaudatReleaseRecord>>(RELEASES_KEY);
+      const map = await (await getKv()).hgetall(RELEASES_KEY);
       return Object.values(map ?? {}).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
     },
 
     async getRecord(release) {
-      return (await (await getKv()).hget<OekobaudatReleaseRecord>(RELEASES_KEY, release)) ?? null;
+      return (await (await getKv()).hget(RELEASES_KEY, release)) ?? null;
     },
 
     async putRelease(meta, rawBytes, gzipBytes) {

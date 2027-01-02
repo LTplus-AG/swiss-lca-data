@@ -11,6 +11,7 @@ import {
   oekobaudatVercelStore,
   sha256Hex,
   UnknownOekobaudatReleaseError,
+  type OekobaudatReleaseRecord,
 } from "@/lib/oekobaudat";
 
 const SAMPLE_CSV = Buffer.from(
@@ -161,11 +162,13 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
         { params: Promise.resolve({ release: "OBD_2024_III" }) },
       );
 
-    // gzip;q=0 must NOT receive gzip.
-    const noGzip = await call("gzip;q=0");
-    expect(noGzip.status).toBe(200);
-    expect(noGzip.headers.get("content-encoding")).toBeNull();
-    expect(Buffer.compare(Buffer.from(await noGzip.arrayBuffer()), SAMPLE_CSV)).toBe(0);
+    // gzip;q=0, gzip;q=0., gzip;q=0.0, gzip;q=0.000 must ALL NOT receive gzip.
+    for (const zeroWeight of ["gzip;q=0", "gzip;q=0.", "gzip;q=0.0", "gzip;q=0.000"]) {
+      const noGzip = await call(zeroWeight);
+      expect(noGzip.status).toBe(200);
+      expect(noGzip.headers.get("content-encoding")).toBeNull();
+      expect(Buffer.compare(Buffer.from(await noGzip.arrayBuffer()), SAMPLE_CSV)).toBe(0);
+    }
 
     // identity preferred over gzip.
     const preferRaw = await call("identity;q=1, gzip;q=0.5");
@@ -213,6 +216,23 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
       { params: Promise.resolve({ release: "OBD_2024_III" }) },
     );
     expect(rawWithGzTag.status).toBe(200);
+
+    // Metadata ETag hashes the serialized JSON body so changing retrievedAt invalidates 304.
+    const recPath = path.join(dir, "oekobaudat", "records", "OBD_2024_III.json");
+    const origRecord = JSON.parse(await (await import("fs/promises")).readFile(recPath, "utf8")) as OekobaudatReleaseRecord;
+    writeFileSync(recPath, JSON.stringify({ ...origRecord, retrievedAt: "2027-01-03T12:00:00.000Z" }));
+    try {
+      const updatedMeta = await GET(
+        new Request("https://www.lcadata.ch/api/oekobaudat/releases/OBD_2024_III?meta=1", {
+          headers: { "if-none-match": metaTag },
+        }),
+        { params: Promise.resolve({ release: "OBD_2024_III" }) },
+      );
+      expect(updatedMeta.status).toBe(200);
+      expect(updatedMeta.headers.get("etag")).not.toBe(metaTag);
+    } finally {
+      writeFileSync(recPath, JSON.stringify(origRecord));
+    }
   });
 
   it("makes HEAD mirror GET for ?meta=1, 307 raw redirect on HTTPS blobs, and 404 for missing stored files", async () => {
@@ -271,7 +291,7 @@ describe("GET /api/oekobaudat/releases and /api/oekobaudat/releases/[release]", 
   it("uploads sequentially, verifies read-back SHA-256 of both blobs before writing KV, reports leftovers on failure, and retries safely", async () => {
     const events: string[] = [];
     const uploaded = new Map<string, Buffer>();
-    const kvRecords = new Map<string, unknown>();
+    const kvRecords = new Map<string, OekobaudatReleaseRecord>();
     let failSecondPut = true;
     let corruptGzipReadback = false;
 
